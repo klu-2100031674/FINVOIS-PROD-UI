@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Layers, Download, Loader2, RefreshCw, Search, FileSpreadsheet, FileText, X, Eye, ExternalLink } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { AdminLayout } from '../../components/layouts';
@@ -50,6 +50,11 @@ const TABS = [
   { id: 'lead-request', label: 'Lead Request' },
   { id: 'report-help', label: 'Report Help' }
 ];
+
+/** Wait this long after the last keystroke before searching. */
+const SEARCH_DEBOUNCE_MS = 350;
+/** Matches the server-side DPR search cap. */
+const SEARCH_MAX_LENGTH = 100;
 
 const LEAD_TABS = new Set(['lead-request']);
 const CLIENT_SCREENING_TAB = 'client-screening';
@@ -152,8 +157,12 @@ const AdminMasterDataPage = () => {
   const [exporting, setExporting] = useState(false);
 
   const [formTypeFilter, setFormTypeFilter] = useState('');
+  // searchInput follows every keystroke; searchQuery (debounced) drives fetching.
+  const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [dateRange, setDateRange] = useState({ start: '', end: '' });
+  // Only the most recent list request may update the table.
+  const latestRequestRef = useRef(0);
 
   // Scheme Data row selection for per-record / bulk export (Excel or PDF).
   const [selectedIds, setSelectedIds] = useState(new Set());
@@ -180,6 +189,9 @@ const AdminMasterDataPage = () => {
 
   const fetchRows = useCallback(
     async (page = 1) => {
+      const requestId = latestRequestRef.current + 1;
+      latestRequestRef.current = requestId;
+      const isLatest = () => latestRequestRef.current === requestId;
       try {
         setLoading(true);
         const response = await adminExecutiveReportsAPI.listMasterData({
@@ -187,26 +199,50 @@ const AdminMasterDataPage = () => {
           page,
           limit: 50
         });
+        // A newer search / filter / tab request was sent meanwhile: drop this one.
+        if (!isLatest()) return;
         setRows(response.data?.data?.rows || []);
         setPagination(response.data?.data?.pagination || { current_page: 1, total_pages: 1 });
       } catch (error) {
+        if (!isLatest()) return;
         console.error('Error fetching master data:', error);
         toast.error(error?.response?.data?.error || 'Failed to load master data');
       } finally {
-        setLoading(false);
+        if (isLatest()) setLoading(false);
       }
     },
     [queryParams]
   );
 
+  // Debounce typing: only the settled text becomes the search query.
   useEffect(() => {
+    if (searchInput === searchQuery) return undefined;
+    const timer = setTimeout(() => setSearchQuery(searchInput), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchInput, searchQuery]);
+
+  // Switching tabs resets every filter in the same render as the tab change,
+  // so exactly one request goes out — for the new tab with clean filters.
+  const handleTabChange = (tabId) => {
+    if (tabId === activeTab) return;
+    setActiveTab(tabId);
     setFormTypeFilter('');
+    setSearchInput('');
     setSearchQuery('');
     setDateRange({ start: '', end: '' });
     setSelectedIds(new Set());
     setDetailOpen(false);
     setDetail(null);
-  }, [activeTab]);
+  };
+
+  // "Apply filters" applies any not-yet-debounced search text immediately.
+  const handleApplyFilters = () => {
+    if (searchInput !== searchQuery) {
+      setSearchQuery(searchInput);
+    } else {
+      fetchRows(1);
+    }
+  };
 
   useEffect(() => {
     fetchRows(1);
@@ -332,7 +368,11 @@ const AdminMasterDataPage = () => {
   const handleExportExcel = async () => {
     try {
       setExporting(true);
-      const response = await adminExecutiveReportsAPI.downloadMasterDataExcel(queryParams);
+      // Export what is typed now, even if the debounce has not fired yet.
+      const response = await adminExecutiveReportsAPI.downloadMasterDataExcel({
+        ...queryParams,
+        search: searchInput || undefined
+      });
       const url = window.URL.createObjectURL(new Blob([response.data]));
       const link = document.createElement('a');
       link.href = url;
@@ -393,7 +433,7 @@ const AdminMasterDataPage = () => {
           {TABS.map((tab) => (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => handleTabChange(tab.id)}
               className={`px-6 py-3 font-semibold text-sm border-b-2 transition-all -mb-px ${
                 activeTab === tab.id
                   ? 'border-purple-600 text-purple-600 font-bold'
@@ -454,8 +494,10 @@ const AdminMasterDataPage = () => {
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
                 <input
                   type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  maxLength={SEARCH_MAX_LENGTH}
+                  aria-label="Search"
                   placeholder={getSearchPlaceholder(activeTab)}
                   className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg text-sm"
                 />
@@ -484,7 +526,7 @@ const AdminMasterDataPage = () => {
               <div className="flex items-end">
                 <button
                   type="button"
-                  onClick={() => fetchRows(1)}
+                  onClick={handleApplyFilters}
                   className="w-full px-4 py-2 bg-gray-900 text-white rounded-lg hover:bg-black transition-colors"
                 >
                   Apply filters
