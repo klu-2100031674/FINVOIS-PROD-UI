@@ -35,11 +35,15 @@ const Navbar = () => {
         if (link.label !== SCHEMES_LABEL || !genieSchemes?.length) return link;
         return {
             ...link,
-            dropdown: [
+            dropdown: (() => {
                 // ?src=navbar: the admin scheme activity report shows views by source
-                ...genieSchemes.map((scheme) => ({ label: scheme.name, href: `/genie/${scheme.slug}?src=navbar` })),
-                { label: "All schemes", href: "/genie" },
-            ],
+                const items = genieSchemes.map((scheme) => ({
+                    label: scheme.name,
+                    href: `/genie/${scheme.slug}?src=navbar`,
+                }));
+                if (items.length <= 3) return items;
+                return [...items.slice(0, 3), { label: "See more", href: "/genie" }];
+            })(),
         };
     });
 

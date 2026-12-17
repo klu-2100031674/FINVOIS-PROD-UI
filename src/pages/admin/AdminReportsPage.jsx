@@ -8,7 +8,7 @@
  */
 
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
-import { normalizeCc6GiCells } from '../../utils/cc6GeneralInfo';
+import { normalizeCc6GiCells, readCc6GeneralInfo } from '../../utils/cc6GeneralInfo';
 import {
   FileText,
   Check,
@@ -91,7 +91,9 @@ const getReportNatureOfBusiness = (report) => {
   return (
     prompts?.firm_constitution?.nature_of_business ||
     prompts?.product_details?.main_product ||
-    (natureCellKey && general[natureCellKey]) ||
+    (normalizedTemplateId === 'CC6'
+      ? readCc6GeneralInfo(general).nature
+      : (natureCellKey && general[natureCellKey])) ||
     fd?.natureOfFirm ||
     fd?.natureOfBusiness ||
     fd?.nature_of_business ||
@@ -223,6 +225,8 @@ const AdminReportsPage = () => {
   const [selectedReports, setSelectedReports] = useState([]);
   const [bulkActionLoading, setBulkActionLoading] = useState(false);
   const [showBulkDeleteModal, setShowBulkDeleteModal] = useState(false);
+  const [showBulkRejectModal, setShowBulkRejectModal] = useState(false);
+  const [bulkRejectionReason, setBulkRejectionReason] = useState('');
   const showBulkSelect = activeTab === 'pending_validation' || activeTab === 'under_review' || activeTab === '';
   const [stampTogglingId, setStampTogglingId] = useState(null);
   const [sendingEmail, setSendingEmail] = useState(false);
@@ -231,6 +235,17 @@ const AdminReportsPage = () => {
   const [whatsappInput, setWhatsappInput] = useState('');
   const [activeShareType, setActiveShareType] = useState(null); // 'email', 'whatsapp', or null
   const { numbers: quickPhoneNumbers } = useQuickPhoneNumbers();
+  const whatsappQuickNumbers = useMemo(() => {
+    const reportPhone = String(selectedReport?.mobile_no || '').trim();
+    if (!reportPhone) return quickPhoneNumbers;
+    const digits = (value) => {
+      const raw = String(value || '').replace(/\D/g, '');
+      return raw.length === 12 && raw.startsWith('91') ? raw.slice(2) : raw;
+    };
+    const reportDigits = digits(reportPhone);
+    const rest = quickPhoneNumbers.filter((entry) => digits(entry.phone) !== reportDigits);
+    return [{ label: 'Report', phone: reportPhone }, ...rest];
+  }, [quickPhoneNumbers, selectedReport]);
   // WhatsApp gateway health — null = loading, true = connected, false = disconnected
   const [waConnected, setWaConnected] = useState(null);
 
@@ -394,6 +409,32 @@ const AdminReportsPage = () => {
       }
     }
   }, [expandedReport, reports, fetchTemplateConfig]);
+
+  const seenFillerMessageIds = useRef(new Set());
+  const reportsRef = useRef(reports);
+  reportsRef.current = reports;
+  useEffect(() => {
+    if (!expandedReport || seenFillerMessageIds.current.has(expandedReport)) return;
+    const report = reportsRef.current.find((row) => row._id === expandedReport);
+    if (!report?.report_metadata?.filler_message_unread) return;
+    seenFillerMessageIds.current.add(expandedReport);
+    (async () => {
+      try {
+        await api.patch(`/admin-reports/${report._id}/filler-message-seen`);
+        setReports((prev) => prev.map((row) => (
+          row._id === report._id
+            ? {
+              ...row,
+              report_metadata: { ...(row.report_metadata || {}), filler_message_unread: false },
+            }
+            : row
+        )));
+      } catch (error) {
+        seenFillerMessageIds.current.delete(expandedReport);
+        console.error('Could not clear message indicator', error);
+      }
+    })();
+  }, [expandedReport]);
 
   const handleToggleSheet = (reportId, sheetName, templateId) => {
     setSelectedReportSheets((prev) => ({
@@ -591,6 +632,30 @@ const AdminReportsPage = () => {
     }
   };
 
+  const handleBulkReject = async () => {
+    const reason = bulkRejectionReason.trim();
+    if (!reason || selectedReports.length === 0) return;
+    try {
+      setBulkActionLoading(true);
+      const response = await api.post('/admin-reports/bulk-reject', {
+        report_ids: selectedReports,
+        rejection_reason: reason,
+        send_email: sendEmail,
+      });
+      const moved = response.data?.data?.success ?? selectedReports.length;
+      toast.success(`Rejected ${moved} report(s)`);
+      setShowBulkRejectModal(false);
+      setBulkRejectionReason('');
+      setSelectedReports([]);
+      fetchReports();
+      fetchStats();
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Failed to bulk reject reports');
+    } finally {
+      setBulkActionLoading(false);
+    }
+  };
+
   const handleBulkMoveToPending = async () => {
     if (selectedReports.length === 0) return;
     try {
@@ -610,7 +675,7 @@ const AdminReportsPage = () => {
   const handleViewPdf = async (report) => {
     setSelectedReport(report);
     setEmailInput(report?.user_id?.email || '');
-    setWhatsappInput(report?.user_id?.phone || '');
+    setWhatsappInput(report?.mobile_no || report?.user_id?.phone || '');
     setActiveShareType(null);
     setShowPdfViewer(true);
     setLoadingPdf(true);
@@ -1184,6 +1249,14 @@ const AdminReportsPage = () => {
                 Move to Under Review
               </button>
               <button
+                onClick={() => setShowBulkRejectModal(true)}
+                disabled={bulkActionLoading}
+                className="flex items-center px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-50"
+              >
+                <XCircle size={16} className="mr-2" />
+                Bulk Reject
+              </button>
+              <button
                 onClick={() => setSelectedReports([])}
                 className="px-4 py-2 text-gray-600 hover:text-gray-800"
               >
@@ -1206,6 +1279,14 @@ const AdminReportsPage = () => {
               >
                 {bulkActionLoading ? <Loader2 className="animate-spin mr-2" size={16} /> : <Check size={16} className="mr-2" />}
                 Bulk Approve
+              </button>
+              <button
+                onClick={() => setShowBulkRejectModal(true)}
+                disabled={bulkActionLoading}
+                className="flex items-center px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-50"
+              >
+                <XCircle size={16} className="mr-2" />
+                Bulk Reject
               </button>
               <button
                 onClick={() => setSelectedReports([])}
@@ -1303,7 +1384,16 @@ const AdminReportsPage = () => {
 
                         {/* Report Info */}
                         <div className={`${showBulkSelect ? 'col-span-3' : 'col-span-4'} min-w-0`}>
-                          <h3 className="font-medium text-gray-800 truncate" title={report.title}>{report.title}</h3>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {report.report_metadata?.filler_message_unread && String(report.user_comment || '').trim() && (
+                              <span
+                                className="inline-block w-2 h-2 rounded-full bg-blue-500 shrink-0"
+                                title="Unread message"
+                                aria-label="Unread message"
+                              />
+                            )}
+                            <h3 className="font-medium text-gray-800 truncate" title={report.title}>{report.title}</h3>
+                          </div>
                           <div className="flex items-center gap-2 mt-1 flex-wrap">
                             <span className="text-xs px-2 py-0.5 bg-purple-100 text-purple-700 rounded-full truncate" title={report.templateId || report.report_type}>
                               {getTemplateDisplayName(report.templateId || report.report_type)}
@@ -1323,9 +1413,11 @@ const AdminReportsPage = () => {
                                 Required CA Stamp
                               </span>
                             )}
+                            {/* Applicant name beside the template badge is hidden.
                             {report.client_name && (
                               <span className="text-xs text-gray-500 truncate" title={report.client_name}>• {report.client_name}</span>
                             )}
+                            */}
                           </div>
                         </div>
 
@@ -1832,6 +1924,56 @@ const AdminReportsPage = () => {
         </div>
       )}
 
+      {showBulkRejectModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full">
+            <div className="p-6 border-b border-gray-200">
+              <h2 className="text-xl font-semibold text-gray-800">Bulk Reject</h2>
+              <p className="text-gray-500 mt-1">{selectedReports.length} report(s) will move to Rejected</p>
+            </div>
+            <div className="p-6 space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Rejection Reason <span className="text-red-500">*</span>
+                </label>
+                <textarea
+                  value={bulkRejectionReason}
+                  onChange={(e) => setBulkRejectionReason(e.target.value)}
+                  rows={3}
+                  placeholder="This reason is sent with every selected report"
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-500"
+                />
+              </div>
+              <label className="flex items-center">
+                <input
+                  type="checkbox"
+                  checked={sendEmail}
+                  onChange={(e) => setSendEmail(e.target.checked)}
+                  className="w-4 h-4 text-red-600 rounded mr-2"
+                />
+                <span className="text-sm text-gray-700">Send rejection email to user</span>
+              </label>
+            </div>
+            <div className="p-6 border-t border-gray-200 flex justify-end gap-3">
+              <button
+                onClick={() => { setShowBulkRejectModal(false); setBulkRejectionReason(''); }}
+                className="px-4 py-2 text-gray-600 hover:text-gray-800"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleBulkReject}
+                disabled={bulkActionLoading || !bulkRejectionReason.trim()}
+                className="flex items-center px-6 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-50"
+              >
+                {bulkActionLoading ? <Loader2 className="animate-spin mr-2" size={16} /> : <XCircle size={16} className="mr-2" />}
+                Bulk Reject
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Reject Modal */}
       {showRejectModal && selectedReport && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
@@ -1980,7 +2122,7 @@ const AdminReportsPage = () => {
                     /* WhatsApp Input & Send Button */
                     <div className="flex items-center border border-gray-300 rounded-lg p-1 bg-gray-50 focus-within:ring-2 focus-within:ring-emerald-500 focus-within:border-transparent">
                       <QuickPhoneSelect
-                        numbers={quickPhoneNumbers}
+                        numbers={whatsappQuickNumbers}
                         currentPhone={whatsappInput}
                         onSelect={setWhatsappInput}
                         className="mr-1"

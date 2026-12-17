@@ -24,6 +24,8 @@ import {
 import { buildSectionSelectorInitialData } from '../utils/draftPayload';
 import { theoryPagesHubPath } from '../utils/routePaths';
 import { effectiveUserRole } from '../utils/normalizeUserRole';
+import { hasTableAccess } from '../utils/tableAccess';
+import OptionalFillerMessage from '../components/forms/OptionalFillerMessage';
 import { useAuth } from '../hooks';
 import { reportAPI } from '../api/endpoints';
 import { setFormData, clearFormData } from '../store/slices/reportSlice';
@@ -47,6 +49,8 @@ const TheoryGeneratePage = () => {
   const [step, setStep] = useState(1);
   const [gi, setGi] = useState({ ...THEORY_GI_DEFAULT });
   const [isGenerating, setIsGenerating] = useState(false);
+  const [fillerMessage, setFillerMessage] = useState('');
+  const userCanSeeTable = hasTableAccess(user);
 
   const hubPath = theoryPagesHubPath(user);
 
@@ -177,6 +181,8 @@ const TheoryGeneratePage = () => {
 
   const handleProfileSubmit = async (sectionData) => {
     const payload = buildPayload(sectionData);
+    const note = !userCanSeeTable ? fillerMessage.trim() : '';
+    if (note) payload.user_comment = note;
     dispatch(setFormData(payload));
     await runGenerate(payload);
   };
@@ -278,6 +284,9 @@ const TheoryGeneratePage = () => {
             onSubmit={handleProfileSubmit}
             templateId={templateId}
           />
+          {!userCanSeeTable && (
+            <OptionalFillerMessage value={fillerMessage} onChange={setFillerMessage} />
+          )}
           {isGenerating && (
             <div className="mt-4 flex items-center gap-2 text-sm text-teal-800">
               <Loader2 className="w-4 h-4 animate-spin" />

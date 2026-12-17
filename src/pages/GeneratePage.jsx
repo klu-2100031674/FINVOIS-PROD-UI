@@ -42,6 +42,7 @@ import ManufacturingSectionSelector from '../components/forms/ManufacturingSecti
 import TradingSectionSelector from '../components/forms/TradingSectionSelector';
 import ServiceWithStockSectionSelector from '../components/forms/ServiceWithStockSectionSelector';
 import ServiceWithoutStockSectionSelector from '../components/forms/ServiceWithoutStockSectionSelector';
+import OptionalFillerMessage from '../components/forms/OptionalFillerMessage';
 import { companyAPI, reportAPI } from '../api/endpoints';
 import { downloadFile, formatApiErrorMessage } from '../utils';
 import toast from 'react-hot-toast';
@@ -697,6 +698,7 @@ const GeneratePage = () => {
   // Check if admin mode (no credits required)
   const isAdminMode = searchParams.get('admin') === 'true';
   const userCanSeeTable = hasTableAccess(user);
+  const [fillerMessage, setFillerMessage] = useState('');
 
   const startDirectPaymentFlow = useCallback((formPayload) => {
     const resolvedTitle = resolveReportTitle({
@@ -767,6 +769,7 @@ const GeneratePage = () => {
         analysisOptions,
         sheets,
         reportSession: wizardSession,
+        user_comment: !userCanSeeTable ? (fillerMessage.trim() || null) : null,
       });
 
       if (result.success) {
@@ -1100,6 +1103,9 @@ const GeneratePage = () => {
                   profileSnapshotGetterRef.current = getter;
                 }}
               />
+              {!userCanSeeTable && (
+                <OptionalFillerMessage value={fillerMessage} onChange={setFillerMessage} />
+              )}
             </div>
           );
         })()}
@@ -1424,6 +1430,9 @@ const GeneratePage = () => {
                   </div>
                 </Card>
               )}
+            {!userCanSeeTable && NON_AI_TEMPLATES.includes(templateId) && (
+              <OptionalFillerMessage value={fillerMessage} onChange={setFillerMessage} />
+            )}
             {!templateId && (
               <Card className="mb-6">
                 <div className="text-center py-12">

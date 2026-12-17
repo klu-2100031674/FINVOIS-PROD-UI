@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Shield, Clock, Award, Building2, FileCheck, Landmark, CheckCircle } from 'lucide-react';
 import landingData from '../../../data/landingData.json';
 import certificateImg from '../../../assets/certificate.jpeg';
+import companionshipCertificateImg from '../../../assets/companionship-certificate.jpeg';
 
 const iconMap = {
   "ca-verified": Award,
@@ -22,7 +23,7 @@ const WhyChooseUs = () => {
   useEffect(() => {
     if (isHovered) return;
     const timer = setInterval(() => {
-      setActiveSlide((prev) => (prev === 0 ? 1 : 0));
+      setActiveSlide((prev) => (prev + 1) % 3);
     }, 3000);
     return () => clearInterval(timer);
   }, [isHovered]);
@@ -148,7 +149,7 @@ const WhyChooseUs = () => {
                       </div>
                     </div>
                   </motion.div>
-                ) : (
+                ) : activeSlide === 1 ? (
                   <motion.div
                     key="certificate-slide"
                     initial={{ opacity: 0, scale: 0.98 }}
@@ -166,6 +167,24 @@ const WhyChooseUs = () => {
                       Certificate of Appreciation — Ratan Tata Innovation Hub
                     </div>
                   </motion.div>
+                ) : (
+                  <motion.div
+                    key="companionship-certificate-slide"
+                    initial={{ opacity: 0, scale: 0.98 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.98 }}
+                    transition={{ duration: 0.5 }}
+                    className="w-full h-full bg-white flex flex-col items-center justify-center p-4 relative"
+                  >
+                    <img
+                      src={companionshipCertificateImg}
+                      alt="Certificate of Achievement - Companionship"
+                      className="w-full h-full object-contain rounded-2xl"
+                    />
+                    <div className="absolute bottom-4 left-4 right-4 bg-gray-900/85 backdrop-blur-md text-white text-xs md:text-sm p-3 rounded-xl text-center font-inter font-medium shadow-lg">
+                      Certificate of Achievement — Companionship
+                    </div>
+                  </motion.div>
                 )}
               </AnimatePresence>
 
@@ -180,6 +199,11 @@ const WhyChooseUs = () => {
                   onClick={() => setActiveSlide(1)}
                   className={`h-2.5 rounded-full transition-all ${activeSlide === 1 ? 'bg-white w-6' : 'bg-white/50 w-2.5 hover:bg-white/80'}`}
                   aria-label="Slide 2"
+                />
+                <button
+                  onClick={() => setActiveSlide(2)}
+                  className={`h-2.5 rounded-full transition-all ${activeSlide === 2 ? 'bg-white w-6' : 'bg-white/50 w-2.5 hover:bg-white/80'}`}
+                  aria-label="Slide 3"
                 />
               </div>
 
