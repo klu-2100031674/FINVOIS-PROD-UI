@@ -74,15 +74,9 @@ const ServiceDetailPage = () => {
 
   return (
     <div className="container mx-auto px-4 py-8 max-w-5xl">
-      <div className="mb-6 flex items-center justify-between gap-4">
+      <div className="mb-6">
         <button onClick={() => navigate('/services')} className="text-[#7e22ce] hover:underline flex items-center gap-2">
           ← Back to Services
-        </button>
-        <button
-          onClick={() => setShowPartners(true)}
-          className="flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#7e22ce] rounded-lg hover:bg-[#6b21a8]"
-        >
-          <Users className="h-4 w-4" /> View All Business Partners
         </button>
       </div>
 
@@ -92,6 +86,15 @@ const ServiceDetailPage = () => {
         {currentService.content?.sections && (
           <ServiceContentRenderer sections={currentService.content.sections} />
         )}
+      </div>
+
+      <div className="mb-8 flex justify-center">
+        <button
+          onClick={() => setShowPartners(true)}
+          className="flex items-center gap-2 px-6 py-3 text-sm font-semibold text-white bg-[#7e22ce] rounded-lg hover:bg-[#6b21a8]"
+        >
+          <Users className="h-4 w-4" /> View All Business Partners
+        </button>
       </div>
 
       {/* Service Form */}
