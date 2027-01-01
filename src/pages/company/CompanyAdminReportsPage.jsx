@@ -9,7 +9,7 @@
  */
 
 import React, { useEffect, useState, useCallback } from 'react';
-import { normalizeCc6GiCells } from '../../utils/cc6GeneralInfo';
+import { normalizeCc6GiCells, readCc6GeneralInfo } from '../../utils/cc6GeneralInfo';
 import {
   FileText,
   Eye,
@@ -38,6 +38,7 @@ import api from '../../api/apiClient';
 import toast from 'react-hot-toast';
 import { reportRequiresCaStamp } from '../../utils/frccFormUi';
 import { getTemplateDisplayName } from '../../utils/templateSectorConfig';
+import { formatRoleForDisplay } from '../../utils/roleDisplay';
 
 const getReportNatureOfBusiness = (report) => {
   if (report?.nature_of_business) return report.nature_of_business;
@@ -51,6 +52,7 @@ const getReportNatureOfBusiness = (report) => {
     'TERM_LOAN_CC': 'i15',
     'TERM_LOAN_SERVICE_WITHOUT_STOCK': 'i15',
     'TERM_LOAN_MANUFACTURING_SERVICE_WITH_STOCK': 'i15',
+    'STOCK_FORM': 'i15',
     'TERM_LOAN_EV_VEHICLE': 'i15',
     'TERM_LOAN_OTHER_THAN_EV_VEHICLE': 'i15',
     'TERM_LOAN_JCB_VEHICLE': 'i15',
@@ -69,7 +71,9 @@ const getReportNatureOfBusiness = (report) => {
   return (
     prompts?.firm_constitution?.nature_of_business ||
     prompts?.product_details?.main_product ||
-    (natureCellKey && general[natureCellKey]) ||
+    (normalizedTemplateId === 'CC6'
+      ? readCc6GeneralInfo(general).nature
+      : (natureCellKey && general[natureCellKey])) ||
     fd?.natureOfFirm ||
     fd?.natureOfBusiness ||
     fd?.nature_of_business ||
@@ -567,7 +571,7 @@ const CompanyAdminReportsPage = () => {
                             <p><span className="text-gray-500">Name:</span> {report.user_id?.name}</p>
                             <p><span className="text-gray-500">Email:</span> {report.user_id?.email}</p>
                             <p><span className="text-gray-500">Phone:</span> {report.user_id?.phone || 'N/A'}</p>
-                            <p><span className="text-gray-500">Role:</span> {report.user_id?.role}</p>
+                            <p><span className="text-gray-500">Role:</span> {report.user_id ? formatRoleForDisplay(report.user_id.role, report.user_id) : 'N/A'}</p>
                           </div>
                         </div>
 

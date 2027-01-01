@@ -65,6 +65,74 @@ export function indirectScheduleMatches(existing, next) {
   return existingShape !== '' && existingShape === nextShape;
 }
 
+const isPlainBucket = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+function cellRows(bucket) {
+  const rows = new Set();
+  Object.keys(bucket || {}).forEach((key) => {
+    const match = /^[de](\d+)$/.exec(key);
+    if (match) rows.add(Number(match[1]));
+  });
+  return [...rows].sort((a, b) => a - b);
+}
+
+function realignBucket(existing, target) {
+  const targetRows = cellRows(target);
+  if (targetRows.length === 0) return target;
+  const source = isPlainBucket(existing) ? existing : {};
+  const sourceRows = cellRows(source);
+  const next = {};
+  Object.entries(source).forEach(([key, value]) => {
+    if (!/^[de]\d+$/.test(key)) next[key] = value;
+  });
+  const hasRow = (row) => `d${row}` in source || `e${row}` in source;
+  const pick = (value, fallback) => (value === undefined ? fallback : value);
+  if (targetRows.every(hasRow)) {
+    // Already on the target layout (possibly with leftover rows of the other
+    // layout from a merged draft): keep the target rows' values, drop the rest.
+    targetRows.forEach((row) => {
+      next[`d${row}`] = pick(source[`d${row}`], target[`d${row}`]);
+      next[`e${row}`] = pick(source[`e${row}`], target[`e${row}`]);
+    });
+    return next;
+  }
+  // The other tenure layout: same lines in the same order, so carry each
+  // line's label and amount to the matching target row.
+  targetRows.forEach((row, index) => {
+    const from = sourceRows[index];
+    next[`d${row}`] = from === undefined ? target[`d${row}`] : pick(source[`d${from}`], target[`d${row}`]);
+    next[`e${row}`] = from === undefined ? target[`e${row}`] : pick(source[`e${from}`], target[`e${row}`]);
+  });
+  return next;
+}
+
+/**
+ * Move an indirect-expense grid onto the rows of `target` (the grid built for
+ * the active tenure) without losing what the user typed.
+ *
+ * Works on nested grids ({ category: { dNNN, eNNN } }) and flat grids
+ * ({ dNNN, eNNN }). When the existing grid already has every target row, the
+ * target rows keep their values and rows of the other layout are dropped.
+ * Otherwise the existing lines are carried, in order, onto the target rows.
+ * Returns `existing` unchanged when it already equals the result's shape and values.
+ */
+export function realignIndirectSchedule(existing, target) {
+  if (!isPlainBucket(target)) return existing;
+  const nested = Object.values(target).some(isPlainBucket);
+  let result;
+  if (nested) {
+    result = {};
+    Object.entries(target).forEach(([category, bucket]) => {
+      result[category] = isPlainBucket(bucket)
+        ? realignBucket(isPlainBucket(existing) ? existing[category] : undefined, bucket)
+        : bucket;
+    });
+  } else {
+    result = realignBucket(existing, target);
+  }
+  return JSON.stringify(result) === JSON.stringify(existing) ? existing : result;
+}
+
 /** Drop prefill locks for fields the saved profile already owns, including blanks. */
 export function unlockFieldsPresentInSavedDraft(hiddenBySection, promptsData) {
   const next = {};

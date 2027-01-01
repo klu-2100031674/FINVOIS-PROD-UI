@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { positiveTenure, buildCellSchedule, stampNestedAmounts } from '../../utils/dprSampleFill';
 import {
   DocumentTextIcon,
   CurrencyRupeeIcon,
@@ -17,8 +18,8 @@ import {
 import SaveDraftButton from '../common/SaveDraftButton';
 import { FRCC_REQUIRED_STAMP_DEFAULT } from '../../utils/frccFormUi';
 import { assetRowIsOpen, readOpenAssetRows, withOpenAssetRow, withoutOpenAssetRow } from '../../utils/assetOpenRows';
-import { mergeReportPrefill } from '../../utils/mergeReportPrefill';
-import { alignNamedCellSchedule } from '../../utils/assetScheduleState';
+import { mergeReportPrefill, realignIndirectSchedule } from '../../utils/mergeReportPrefill';
+import { alignNamedCellSchedule, keepNamedCellsInActiveWindows } from '../../utils/assetScheduleState';
 import { buildEditableDraftSnapshot, readWizardStep } from '../../utils/draftLifecycle';
 
 const generateFinancialYearOptions = () => {
@@ -49,8 +50,8 @@ const ASSET_SECTIONS_DEFAULT = {
   'Furniture and Fittings': { start: 188, end: 197, loanCell: 'k34' },
   'Vehicles': { start: 198, end: 207, loanCell: 'k35' },
   'Live stock': { start: 208, end: 216, loanCell: 'k36' },
-  'Other Assets (Nil Depreciation)': { start: 217, end: 226, loanCell: 'k37' },
-  'Other Assets (Including Amortisable Assets)': { start: 227, end: 236, loanCell: 'k38' },
+  'Other Assets (Including Amortisable Assets)': { start: 217, end: 226, loanCell: 'k37' },
+  'Other Assets (Nil Depreciation)': { start: 227, end: 236, loanCell: 'k38' },
   'Non Current Assets (Deposits , Advances etc)': { start: 237, end: 246, loanCell: 'k39' }
 };
 
@@ -65,8 +66,8 @@ const ASSET_SECTIONS_TENURE_GT7 = {
   'Furniture and Fittings': { start: 205, end: 214, loanCell: 'k34' },
   'Vehicles': { start: 215, end: 224, loanCell: 'k35' },
   'Live stock': { start: 225, end: 233, loanCell: 'k36' },
-  'Other Assets (Nil Depreciation)': { start: 234, end: 243, loanCell: 'k37' },
-  'Other Assets (Including Amortisable Assets)': { start: 244, end: 253, loanCell: 'k38' },
+  'Other Assets (Including Amortisable Assets)': { start: 234, end: 243, loanCell: 'k37' },
+  'Other Assets (Nil Depreciation)': { start: 244, end: 253, loanCell: 'k38' },
   'Non Current Assets (Deposits , Advances etc)': { start: 254, end: 263, loanCell: 'k39' }
 };
 
@@ -80,6 +81,108 @@ const getAssetSections = (tenure) => {
 
 // Default for initialization
 const ASSET_SECTIONS = ASSET_SECTIONS_DEFAULT;
+
+// Assumptions indirect-expense inputs. Salaries (E272 / E289) is a formula and is not collected.
+const MFG_INDIRECT_EXPENSE_LINES = [
+  ['Administrative & Office Expenses', [
+    'Office rent',
+    'Electricity and water charges',
+    'Telephone, mobile & internet expenses',
+    'Postage and courier charges',
+    'Printing and stationery',
+    'Office maintenance & repairs',
+    'Office supplies',
+    'Computer maintenance & AMC',
+    'Legal and professional fees',
+    'Audit fees',
+    'Consultancy charges',
+    'License and registration fees',
+    'Bank charges',
+    'Software subscription fees',
+    'Security expenses',
+    'Office cleaning expenses',
+    'Staff welfare expenses',
+    'Conveyance expenses',
+    'Travelling expenses (non-production staff)',
+    'Meeting & conference expenses',
+    'Other Administrative and Office Expenses',
+  ]],
+  ['Employee Related Expenses', [
+    'Provident fund and ESI contribution',
+    'Gratuity and pension',
+    'Staff training and development',
+    'Recruitment expenses',
+    'Employee insurance',
+    'Refreshments & canteen expenses (office staff)',
+    'Other Employee related expenses',
+  ]],
+  ['Selling and Distribution Expenses', [
+    'Advertising & publicity',
+    'Sales promotion expenses',
+    'Trade show / exhibition expenses',
+    'Dealer commission',
+    'Freight Inward',
+    'Freight and forwarding (outward)',
+    'Packing and delivery expenses',
+    'Customer discounts / rebates',
+    'Warranty & after-sales service expenses',
+    'Bad debts written off',
+    'Business entertainment expenses',
+    'Other Selling and Distribution Expenses',
+  ]],
+  ['General Overheads', [
+    'Insurance (office, employee, general liability)',
+    'Repairs & maintenance (non-production)',
+    'Subscription & membership fees',
+    'Vehicle running expenses (admin vehicles)',
+    'Fuel & maintenance for delivery vehicles',
+    'Rent, rates, and taxes (non-factory premises)',
+    'AMC (Annual Maintenance Contracts)',
+    'Other General Overhead expenses',
+  ]],
+  ['Miscellaneous Expenses', [
+    'Donation & charity (if not CSR)',
+    'CSR expenses',
+    'Loss on sale of fixed assets',
+    'Provision for doubtful debts',
+    'Entertainment & hospitality',
+    'Gifts and samples',
+    'Internet domain renewal & web hosting',
+    'Other Miscellaneous expenses',
+  ]],
+];
+
+const MFG_EXPENSE_STARTS = {
+  le7: {
+    'Administrative & Office Expenses': 251,
+    'Employee Related Expenses': 273,
+    'Selling and Distribution Expenses': 280,
+    'General Overheads': 292,
+    'Miscellaneous Expenses': 300,
+  },
+  gt7: {
+    'Administrative & Office Expenses': 268,
+    'Employee Related Expenses': 290,
+    'Selling and Distribution Expenses': 297,
+    'General Overheads': 309,
+    'Miscellaneous Expenses': 317,
+  },
+};
+
+const buildMfgIndirectExpenses = (tenure) => {
+  const starts = Number(tenure) > 7 ? MFG_EXPENSE_STARTS.gt7 : MFG_EXPENSE_STARTS.le7;
+  const schedule = {};
+  MFG_INDIRECT_EXPENSE_LINES.forEach(([category, labels]) => {
+    const bucket = {};
+    labels.forEach((label, index) => {
+      const row = starts[category] + index;
+      bucket[`d${row}`] = label;
+      bucket[`e${row}`] = 0;
+    });
+    schedule[category] = bucket;
+  });
+  return schedule;
+};
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 const LEGACY_SERVICE_WITH_STOCK_LABEL = 'Service Sector (With stock)';
 
@@ -103,7 +206,28 @@ const normalizeGeneralInformation = (generalInfo = {}) => {
     normalized.i14 = 'service sector with stock';
   }
 
+  // Older drafts kept Unit Location in i23. Assumptions!I23 is the "No.of Employees"
+  // header; the Unit location input is I22.
+  if (Object.prototype.hasOwnProperty.call(normalized, 'i23')) {
+    const legacyLocation = normalized.i23;
+    const current = normalized.i22;
+    if ((current === undefined || current === null || String(current).trim() === '')
+      && legacyLocation !== undefined && legacyLocation !== null && String(legacyLocation).trim() !== '') {
+      normalized.i22 = legacyLocation;
+    }
+    delete normalized.i23;
+  }
+
   return normalized;
+};
+
+// Rows of the Indirect Expenses grid for the given tenure.
+const mfgExpenseRowSet = (tenure) => {
+  const rows = new Set();
+  Object.values(buildMfgIndirectExpenses(tenure)).forEach((bucket) => {
+    Object.keys(bucket).forEach((key) => rows.add(Number(key.slice(1))));
+  });
+  return rows;
 };
 
 const FRTermLoanWithStockForm = ({
@@ -138,8 +262,7 @@ const FRTermLoanWithStockForm = ({
       'i19': '', // PAN of firm
       'i20': '', // Education Qualification
       'i21': '', // Project covered under which Scheme
-      'i22': '', // Caste
-      'i23': ''  // Unit location
+      'i22': ''  // Unit location (Assumptions!I22; Caste is i21)
     },
     'Prepared By': {
       'j136': 'PARVEZ AND NARAYANA',
@@ -168,7 +291,6 @@ const FRTermLoanWithStockForm = ({
       'i51': '', // Loan Financial Year
       'i52': '', // Loan Start Month
       'i53': '', // From which month first sale bill
-      'i56': ''  // No of months Turnover done in Next FY
     },
     'Indirect Expenses Increment': {
       'h64': '', // Employee Related Expenses
@@ -188,74 +310,7 @@ const FRTermLoanWithStockForm = ({
       });
       return assets;
     })(),
-    'Schedule for Indirect Expenses': {
-      'Administrative & Office Expenses': {
-        'd239': 'Office rent', 'e239': 0,
-        'd240': 'Electricity and water charges', 'e240': 0,
-        'd241': 'Telephone, mobile & internet expenses', 'e241': 0,
-        'd242': 'Postage and courier charges', 'e242': 0,
-        'd243': 'Printing and stationery', 'e243': 0,
-        'd244': 'Office maintenance & repairs', 'e244': 0,
-        'd245': 'Petrol, Diesel and Gas Charges', 'e245': 0,
-        'd246': 'Computer maintenance & AMC', 'e246': 0,
-        'd247': 'Legal and professional fees', 'e247': 0,
-        'd248': 'Audit fees', 'e248': 0,
-        'd249': 'Consultancy charges', 'e249': 0,
-        'd250': 'License and registration fees', 'e250': 0,
-        'd251': 'Bank charges', 'e251': 0,
-        'd252': 'Software subscription fees', 'e252': 0,
-        'd253': 'Security expenses', 'e253': 0,
-        'd254': 'Office cleaning expenses', 'e254': 0,
-        'd255': 'Staff welfare expenses', 'e255': 0,
-        'd256': 'Conveyance expenses', 'e256': 0,
-        'd257': 'Travelling expenses (non-production staff)', 'e257': 0,
-        'd258': 'Meeting & conference expenses', 'e258': 0,
-        'd259': 'Other Administrative & Office Expenses', 'e259': 0
-      },
-      'Employee Related Expenses': {
-        'd261': 'Provident fund and ESI contribution', 'e261': 0,
-        'd262': 'Gratuity and pension', 'e262': 0,
-        'd263': 'Staff training and development', 'e263': 0,
-        'd264': 'Recruitment expenses', 'e264': 0,
-        'd265': 'Employee insurance', 'e265': 0,
-        'd266': 'Refreshments & canteen expenses (office staff)', 'e266': 0,
-        'd267': 'Other Employee related expenses', 'e267': 0
-      },
-      'Selling and Distribution Expenses': {
-        'd268': 'Advertising & publicity', 'e268': 0,
-        'd269': 'Sales promotion expenses', 'e269': 0,
-        'd270': 'Trade show / exhibition expenses', 'e270': 0,
-        'd271': 'Dealer commission', 'e271': 0,
-        'd272': 'Freight inward', 'e272': 0,
-        'd273': 'Freight and forwarding (outward)', 'e273': 0,
-        'd274': 'Packing and delivery expenses', 'e274': 0,
-        'd275': 'Customer discounts / rebates', 'e275': 0,
-        'd276': 'Warranty & after-sales service expenses', 'e276': 0,
-        'd277': 'Bad debts written off', 'e277': 0,
-        'd278': 'Business entertainment expenses', 'e278': 0,
-        'd279': 'Other Selling and Distribution Expenses', 'e279': 0
-      },
-      'General Overheads': {
-        'd280': 'Insurance (office, employee, general liability)', 'e280': 0,
-        'd281': 'Repairs & maintenance (non-production)', 'e281': 0,
-        'd282': 'Subscription & membership fees', 'e282': 0,
-        'd283': 'Vehicle running expenses (admin vehicles)', 'e283': 0,
-        'd284': 'Fuel & maintenance for delivery vehicles', 'e284': 0,
-        'd285': 'Rent, rates, and taxes (non-factory premises)', 'e285': 0,
-        'd286': 'AMC (Annual Maintenance Contracts)', 'e286': 0,
-        'd287': 'Other General Overhead expenses', 'e287': 0
-      },
-      'Miscellaneous Expenses': {
-        'd288': 'Donation & charity (if not CSR)', 'e288': 0,
-        'd289': 'CSR expenses', 'e289': 0,
-        'd290': 'Loss on sale of fixed assets', 'e290': 0,
-        'd291': 'Provision for doubtful debts', 'e291': 0,
-        'd292': 'Entertainment & hospitality', 'e292': 0,
-        'd293': 'Gifts and samples', 'e293': 0,
-        'd294': 'Internet domain renewal & web hosting', 'e294': 0,
-        'd295': 'Miscellaneous expenses', 'e295': 0
-      }
-    }
+    'Schedule for Indirect Expenses': buildMfgIndirectExpenses(),
   };
 
   const [formData, setFormData] = useState(() => {
@@ -330,9 +385,18 @@ const FRTermLoanWithStockForm = ({
     }
   }, [formData, onFormDataChange]);
 
+  const assetTenure = parseInt(formData['Term Loan Details']?.i46, 10);
+  const prevAssetTenureRef = useRef(Number.isFinite(assetTenure) ? assetTenure : null);
+
   // Load initialData into formData and loan percentages if available
   useEffect(() => {
     if (initialData && Object.keys(initialData).length > 0) {
+      // A loaded draft is already laid out for its own tenure, so loading it is
+      // not a tenure change: the asset rows must not be moved again.
+      const loadedTenure = parseInt(initialData['Term Loan Details']?.i46, 10);
+      if (Number.isFinite(loadedTenure)) {
+        prevAssetTenureRef.current = loadedTenure;
+      }
       setFormData(prevFormData => {
         const merged = mergeReportPrefill(prevFormData, initialData, { preferSaved: preferSavedValues });
         if (merged['General Information']) {
@@ -356,8 +420,6 @@ const FRTermLoanWithStockForm = ({
     }
   }, [initialData, presetSector]);
 
-  const assetTenure = parseInt(formData['Term Loan Details']?.i46, 10);
-  const prevAssetTenureRef = useRef(Number.isFinite(assetTenure) ? assetTenure : null);
   useEffect(() => {
     const prevTenure = prevAssetTenureRef.current;
     const nextTenure = Number.isFinite(assetTenure) ? assetTenure : null;
@@ -376,6 +438,18 @@ const FRTermLoanWithStockForm = ({
       );
       if (aligned === schedule) return prev;
       return { ...prev, 'Schedule for Assets': aligned };
+    });
+  }, [assetTenure]);
+
+  // Keep the Indirect Expenses grid on the rows of the active tenure. The ≤7 and
+  // >7 grids share rows (for example row 268), so the whole grid is compared, and
+  // amounts already typed are carried to the new rows instead of being reset.
+  useEffect(() => {
+    setFormData((prev) => {
+      const current = prev['Schedule for Indirect Expenses'];
+      const expenses = realignIndirectSchedule(current, buildMfgIndirectExpenses(assetTenure));
+      if (expenses === current) return prev;
+      return { ...prev, 'Schedule for Indirect Expenses': expenses };
     });
   }, [assetTenure]);
 
@@ -472,7 +546,7 @@ const FRTermLoanWithStockForm = ({
   };
 
   const requiredFields = {
-    'General Information': ['i7', 'i8', 'i9', 'i14', 'i15', 'i16', 'i20', 'i22', 'i23', 'i12', 'i13', 'i19'],
+    'General Information': ['i7', 'i8', 'i9', 'i14', 'i15', 'i16', 'i20', 'i22', 'i12', 'i13', 'i19'],
     'Expected Employment Generation': ['i24', 'i25', 'i26'],
     'Term Loan Details': ['h44', 'i45', 'i46', 'i47', 'i48', 'h49', 'i51', 'i52', 'i53'],
     'Indirect Expenses Increment': ['h64', 'h65', 'h66', 'h67', 'h68', 'i56'],
@@ -494,7 +568,7 @@ const FRTermLoanWithStockForm = ({
       i16: 'Address is required',
       i19: 'Education Qualification is required',
       i20: 'Scheme is required',
-      i23: 'Unit Location is required'
+      i22: 'Unit Location is required'
     };
 
     Object.entries(requiredWithLabels).forEach(([field, message]) => {
@@ -620,7 +694,7 @@ const FRTermLoanWithStockForm = ({
     i19: 'Education Qualification',
     i20: 'Scheme',
     i21: 'Caste',
-    i23: 'Unit Location'
+    i22: 'Unit Location'
   };
 
   const meansOfFinanceFieldLabels = {
@@ -901,47 +975,15 @@ const FRTermLoanWithStockForm = ({
   }, []);
 
   const fillTestData = useCallback(() => {
-    // Generate test data for assets section
-    const assetsData = {};
-    Object.keys(ASSET_SECTIONS).forEach(category => {
-      const section = ASSET_SECTIONS[category];
-      for (let i = section.start; i <= section.end; i++) {
-        if (i === section.start) {
-          assetsData[`d${i}`] = `${category} Item 1`;
-          assetsData[`e${i}`] = '2';
-        } else {
-          assetsData[`d${i}`] = '';
-          assetsData[`e${i}`] = '';
-        }
-      }
-    });
-
-    // Generate test data for indirect expenses - maintain nested structure
-    const expensesData = {};
-    const expenseCategories = [
-      { name: 'Administrative & Office Expenses', rows: [239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257, 258, 259] },
-      { name: 'Employee Related Expenses', rows: [261, 262, 263, 264, 265, 266, 267] }, // Skip 260 - auto-generated in Excel
-      { name: 'Selling and Distribution Expenses', rows: [268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279] },
-      { name: 'General Overheads', rows: [280, 281, 282, 283, 284, 285, 286, 287] },
-      { name: 'Miscellaneous Expenses', rows: [288, 289, 290, 291, 292, 293, 294, 295] }
-    ];
-
-    expenseCategories.forEach((cat) => {
-      // Create a copy of the category object to avoid read-only property error
-      expensesData[cat.name] = { ...defaultFormData['Schedule for Indirect Expenses'][cat.name] };
-      cat.rows.forEach((row, idx) => {
-        const value = idx === 0 ? (Math.floor(Math.random() * 5000) + 5000) : 0;
-        expensesData[cat.name][`e${row}`] = value;
-      });
-    });
-
-    // Do NOT touch d260 and e260 - these have auto-generated values in Excel
-    // Keep them exactly as they are in defaultFormData
-
-    // Loan percentages for each asset category
-    const loanPercentagesData = {};
-    Object.keys(ASSET_SECTIONS).forEach((category, idx) => {
-      loanPercentagesData[category] = 50 + (idx % 3) * 10; // Varying percentages
+    const tenure = positiveTenure(formData['Term Loan Details']?.i46);
+    const assetSections = getAssetSections(tenure);
+    const filledAssets = buildCellSchedule(assetSections, { amountStart: 1.01, loanPercent: 60 });
+    const assetsData = filledAssets.schedule;
+    const loanPercentagesData = filledAssets.loanPct;
+    const formulaRow = tenure > 7 ? 289 : 272;
+    const expensesData = stampNestedAmounts(buildMfgIndirectExpenses(tenure), {
+      amountStart: 500,
+      skipRows: [formulaRow],
     });
 
     setFormData(prev => ({
@@ -965,8 +1007,7 @@ const FRTermLoanWithStockForm = ({
         'i19': 'Graduate',
         'i20': 'PMEGP',
         'i21': 'OC',
-        'i22': '',
-        'i23': 'Urban(Other than Panchayat)'
+        'i22': 'Urban(Other than Panchayat)'
       },
       'Prepared By': {
         'j136': 'PARVEZ AND NARAYANA',
@@ -983,7 +1024,7 @@ const FRTermLoanWithStockForm = ({
       'Term Loan Details': {
         'h44': '10',
         'i45': 'Monthly',
-        'i46': '5',
+        'i46': tenure == null ? '' : String(tenure),
         'i47': 'Fixed EMI',
         'i48': '6',
         'h49': '1',
@@ -1000,7 +1041,8 @@ const FRTermLoanWithStockForm = ({
 
     // Set loan percentages
     setLoanPercentages(loanPercentagesData);
-  }, []);
+    setLoanAmounts(filledAssets.loanAmt);
+  }, [formData]);
 
   const handleExpenseTabChange = (newTabIndex) => {
     setVisitedExpenseCategories(prev => new Set([...prev, newTabIndex]));
@@ -1194,12 +1236,30 @@ const FRTermLoanWithStockForm = ({
       return result;
     };
 
+    // Send only the asset and expense rows of the active tenure layout. Rows of
+    // the other layout (the ≤7 placeholders every new form starts with, or rows
+    // left in a reopened draft) would land on assets, expenses or the salary
+    // formula of the selected workbook.
+    const submitTenure = formData['Term Loan Details']?.['i46'];
+    const activeExpenseRows = mfgExpenseRowSet(submitTenure);
+    const activeExpenses = {};
+    Object.entries(formData['Schedule for Indirect Expenses'] || {}).forEach(([category, bucket]) => {
+      if (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)) return;
+      activeExpenses[category] = Object.fromEntries(
+        Object.entries(bucket).filter(([key]) => !/^[de]\d+$/.test(key) || activeExpenseRows.has(Number(key.slice(1))))
+      );
+    });
     const updatedFormData = {
       ...formData,
       'Term Loan Details': {
         ...formData['Term Loan Details']
-      }
+      },
+      'Schedule for Assets': keepNamedCellsInActiveWindows(formData['Schedule for Assets'], getAssetSections(submitTenure)),
+      'Schedule for Indirect Expenses': activeExpenses,
     };
+    if (updatedFormData['General Information'] && Object.prototype.hasOwnProperty.call(updatedFormData['General Information'], 'i23')) {
+      updatedFormData['General Information'] = normalizeGeneralInformation(updatedFormData['General Information']);
+    }
 
     if (updatedFormData['Term Loan Details']?.['i52'] && updatedFormData['Term Loan Details']['i52'].includes('-')) {
       const [year, month] = updatedFormData['Term Loan Details']['i52'].split('-');
@@ -1217,8 +1277,11 @@ const FRTermLoanWithStockForm = ({
 
     const excelData = extractCellData(updatedFormData);
 
-    // E239–E244: blank → 0 in Excel (office rent through office maintenance)
-    for (let row = 239; row <= 244; row += 1) {
+    // First six admin amounts (office rent through office maintenance). Blank stays 0.
+    // ≤7 rows are 251-256. Tenure > 7 rows are 268-273. Rows 239-246 are assets on this workbook.
+    const expenseTenure = Number(updatedFormData['Term Loan Details']?.i46);
+    const adminStart = expenseTenure > 7 ? 268 : 251;
+    for (let row = adminStart; row < adminStart + 6; row += 1) {
       const key = `e${row}`;
       const raw = excelData[key];
       if (raw === undefined || raw === null || String(raw).trim() === '') {
@@ -1599,8 +1662,8 @@ const FRTermLoanWithStockForm = ({
               <label className="block text-sm font-medium text-gray-700">Unit Location</label>
               <select
                 className="w-full p-2 border border-gray-300 rounded-md"
-                value={formData['General Information']['i23']}
-                onChange={(e) => handleFieldChange('General Information', 'i23', e.target.value)}
+                value={formData['General Information']['i22']}
+                onChange={(e) => handleFieldChange('General Information', 'i22', e.target.value)}
               >
                 <option value="">Select Location</option>
                 <option value="Rural(Panchayat)">Rural(Panchayat)</option>

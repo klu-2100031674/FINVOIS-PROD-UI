@@ -17,6 +17,7 @@ import {
 } from '../store/slices/reportSlice';
 import { Button, Loading } from '../components/common';
 import { reportAPI } from '../api/endpoints';
+import api from '../api/apiClient';
 import { formatDate, formatDateTime, downloadUserReportFile } from '../utils';
 import { canShowChannelPartnerPayDownload } from '../utils/reportDownloadVisibility';
 import toast from 'react-hot-toast';
@@ -42,6 +43,7 @@ import {
   Calendar, // For date filter
   Filter, // For filter icon
   X, // For close/clear
+  Link2,
 } from 'lucide-react';
 
 const ReportsPage = () => {
@@ -60,6 +62,7 @@ const ReportsPage = () => {
     preset: 'all' // all, today, yesterday, week, month, year, custom
   });
   const [showDateFilter, setShowDateFilter] = useState(false);
+  const [copyingPaymentId, setCopyingPaymentId] = useState(null);
 
   const filteredReports = useMemo(() => {
     // Show generated reports for all roles (user / company_user / company_admin / agent).
@@ -262,6 +265,24 @@ const ReportsPage = () => {
     } catch (error) {
       console.error('Error generating invoice PDF:', error);
       toast.error('Failed to generate invoice PDF');
+    }
+  };
+
+  const handleCopyPaymentLink = async (report) => {
+    setCopyingPaymentId(report._id);
+    try {
+      const response = await api.post(`/reports/${report._id}/payment-link`, {});
+      const url = String(response.data?.data?.payment_link_url || '');
+      if (!/razorpay\.com|rzp\.io/i.test(url)) {
+        toast.error(response.data?.error || 'No payment link is available for this report yet.');
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      toast.success('Payment link copied. Anyone can pay without a Finvois login.');
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Could not copy payment link');
+    } finally {
+      setCopyingPaymentId(null);
     }
   };
 
@@ -692,14 +713,28 @@ const ReportsPage = () => {
                             </span>
                           </div>
                           {canShowChannelPartnerPayDownload(report) && (
-                            <button
-                              onClick={(e) => { e.stopPropagation(); handleDownloadExcel(report, 'pdf'); }}
-                              className="px-3 py-1.5 bg-purple-50 border border-purple-200 rounded-lg text-xs font-semibold text-purple-800 hover:bg-purple-100 transition-colors"
-                            >
-                              {Number(report.payment?.amount || 0) > 0
-                                ? `Pay ₹${Number(report.payment.amount).toLocaleString('en-IN')}`
-                                : 'Pay'}
-                            </button>
+                            <div className="flex items-center gap-2">
+                              {Number(report.payment?.amount || 0) > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); handleCopyPaymentLink(report); }}
+                                  disabled={copyingPaymentId === report._id}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-white border border-purple-200 rounded-lg text-xs font-semibold text-purple-800 hover:bg-purple-50 transition-colors disabled:opacity-60"
+                                  title="Copy payment link"
+                                >
+                                  <Link2 className="w-3.5 h-3.5" />
+                                  {copyingPaymentId === report._id ? 'Copying…' : 'Copy payment link'}
+                                </button>
+                              )}
+                              <button
+                                onClick={(e) => { e.stopPropagation(); handleDownloadExcel(report, 'pdf'); }}
+                                className="px-3 py-1.5 bg-purple-50 border border-purple-200 rounded-lg text-xs font-semibold text-purple-800 hover:bg-purple-100 transition-colors"
+                              >
+                                {Number(report.payment?.amount || 0) > 0
+                                  ? `Pay ₹${Number(report.payment.amount).toLocaleString('en-IN')}`
+                                  : 'Pay'}
+                              </button>
+                            </div>
                           )}
                           {report.payment?.status === 'completed' && (
                             <button

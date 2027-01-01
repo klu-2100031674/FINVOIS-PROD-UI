@@ -14,6 +14,7 @@ import {
 } from '@/utils/dprWorkflowStatus';
 import { displayMsmeLoanType } from '@/utils/msmeLoanTypeDisplay';
 import { reportTemplatesForLoanType } from '@/utils/partnerLeadLoanTypes';
+import useActiveTemplates from '@/hooks/useActiveTemplates';
 import { assignNewReportSession } from '@/utils/reportSession';
 
 const PAGE_LIMIT = 100;
@@ -50,6 +51,7 @@ const TEMPLATES_LIST = [
   { id: 'TERM_LOAN_SERVICE_WITHOUT_STOCK', name: 'Term Loan Form' },
   { id: 'TERM_LOAN_CC', name: 'Term Loan Cash Credit Form' },
   { id: 'TERM_LOAN_MANUFACTURING_SERVICE_WITH_STOCK', name: 'Term Loan With Stock Form' },
+  { id: 'STOCK_FORM', name: 'Stock Form' },
   { id: 'TERM_LOAN_EV_VEHICLE', name: 'EV Commercial Vehicle' },
   { id: 'TERM_LOAN_OTHER_THAN_EV_VEHICLE', name: 'Other Than EV Commercial Vehicle' },
   { id: 'TERM_LOAN_JCB_VEHICLE', name: 'JCB Vehicle' },
@@ -81,8 +83,10 @@ function industryLabel(lead) {
 
 function DetailDrawer({ lead, showGenerateReport, onClose }) {
   const navigate = useNavigate();
-  const templates = reportTemplatesForLoanType(TEMPLATES_LIST, lead?.loanType);
-  const [templateId, setTemplateId] = useState(templates[0]?.id || 'frcc1');
+  const isTemplateActive = useActiveTemplates();
+  const templates = reportTemplatesForLoanType(TEMPLATES_LIST, lead?.loanType).filter((t) => isTemplateActive(t.id));
+  const [choice, setTemplateId] = useState('');
+  const templateId = templates.some((t) => t.id === choice) ? choice : templates[0]?.id || '';
   const workflow = workflowFromLead(lead);
   const stage = stageFromWorkflow(workflow.key);
   const docs = Array.isArray(lead?.documents) ? lead.documents : [];
@@ -207,6 +211,7 @@ function DetailDrawer({ lead, showGenerateReport, onClose }) {
                 </select>
                 <button
                   type="button"
+                  disabled={!templateId}
                   onClick={() => {
                     const params = new URLSearchParams({
                       templateId,

@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useEffect } from 'react';
+import { buildItemSchedule } from '../../utils/dprSampleFill';
 import {
   DocumentTextIcon,
   CurrencyRupeeIcon,
@@ -55,6 +56,8 @@ const sections = [
       { id: 'h14', label: 'Working Capital Loan Interest %',               type: 'number', min: 0, max: 100, step: 0.01, required: true },
       { id: 'h15', label: 'Processing Fees %',                             type: 'number', min: 0, required: true },
       { id: 'h16', label: 'Working Capital (% of Turnover)',               type: 'number', min: 0, step: 0.01, required: true, note: '15% or more' },
+      // I17 was added to the workbook later. The template value is 6, so that stays the starting value.
+      { id: 'i17', label: 'No. of Months Interest Charged in 1st Financial Year', type: 'number', min: 1, max: 12, step: 1, required: true, note: 'Whole months, 1 to 12' },
     ]
   },
   {
@@ -109,7 +112,7 @@ const sections = [
       { title: 'Vehicles',                                    startIndex: 159, itemCount: 10 },
       { title: 'Live stock',                                  startIndex: 169, itemCount: 9  },
       { title: 'Other Assets (Including Amortisable Assets)', startIndex: 178, itemCount: 10 },
-      { title: 'Other Assets (Nil Depreciation)',             startIndex: 187, itemCount: 11 },
+      { title: 'Other Assets (Nil Depreciation)',             startIndex: 188, itemCount: 10 },
     ]
   },
   {
@@ -142,7 +145,7 @@ const fixedAssetsMapping = {
   'Vehicles':                                    { dataStartRow: 159, maxItems: 10 },
   'Live stock':                                  { dataStartRow: 169, maxItems: 9  },
   'Other Assets (Including Amortisable Assets)': { dataStartRow: 178, maxItems: 10 },
-  'Other Assets (Nil Depreciation)':             { dataStartRow: 187, maxItems: 11 },
+  'Other Assets (Nil Depreciation)':             { dataStartRow: 188, maxItems: 10 },
 };
 
 const FRCC3Form = ({
@@ -160,7 +163,7 @@ const FRCC3Form = ({
       'i4': '', 'i5': '', 'i6': '', 'i7': '', 'i8': '', 'i9': '', 'i10': ''
     },
     'Means of Finance': {
-      'i12': 'No', 'i13': '', 'h14': '', 'h15': '', 'h16': ''
+      'i12': 'No', 'i13': '', 'h14': '', 'h15': '', 'h16': '', 'i17': 6
     },
     'Financial Years': {
       'i18': '', 'i19': '', 'i20': '', 'i21': ''
@@ -267,13 +270,14 @@ const FRCC3Form = ({
   }, []);
 
   const fillTestData = useCallback(() => {
+    const sampleAssets = buildItemSchedule(fixedAssetsMapping, { amountStart: 1001 });
     setFormData({
       'General Information': {
         'i4': 'Tech Solutions Ltd', 'i5': 'LLP', 'i6': 'Sarah Johnson',
         'i7': 'Innovation Hub, Tech City - 560001', 'i8': '9876543210',
         'i9': 'Service sector (with stock)', 'i10': 'IT Services and Consulting'
       },
-      'Means of Finance': { 'i12': 'No', 'i13': 18000000, 'h14': 10.5, 'h15': 0.5, 'h16': 20 },
+      'Means of Finance': { 'i12': 'No', 'i13': 18000000, 'h14': 10.5, 'h15': 0.5, 'h16': 20, 'i17': 6 },
       'Financial Years': { 'i18': '2024-25', 'i19': '2025-26', 'i20': '2026-27', 'i21': '2027-28' },
       'Financial Statements': {
         'i23': 18000000, 'i24': 15000000, 'i25': 50000000, 'i26': 18000000,
@@ -282,19 +286,8 @@ const FRCC3Form = ({
         'i35': 12000000, 'i36': 800000, 'i37': 5000000, 'i38': 25000000,
         'i41': 1500000, 'i42': 2800000, 'i43': 700000, 'i44': 500000
       },
-      'Fixed Assets Schedule': {
-        'Plant and Machinery':                         { items: [{ description: 'Server Equipment', amount: 8000000 }], total: 8000000 },
-        'Service Equipment':                           { items: [], total: 0 },
-        'Shed, Construction and Civil works':          { items: [{ description: 'Office Complex', amount: 12000000 }], total: 12000000 },
-        'Land':                                        { items: [{ description: 'Commercial Land', amount: 4000000 }], total: 4000000 },
-        'Electrical and Plumbing Items':               { items: [], total: 0 },
-        'Electronic Items':                            { items: [], total: 0 },
-        'Furniture and Fittings':                      { items: [{ description: 'Office Furniture', amount: 250000 }], total: 250000 },
-        'Vehicles':                                    { items: [{ description: 'Company Car', amount: 800000 }], total: 800000 },
-        'Live stock':                                  { items: [], total: 0 },
-        'Other Assets (Including Amortisable Assets)': { items: [], total: 0 },
-        'Other Assets (Nil Depreciation)':             { items: [], total: 0 },
-      },
+      'Fixed Assets Schedule': sampleAssets.schedule,
+      ...sampleAssets.mirrors,
       'Prepared By': {
         'j96': 'PARVEZ AND NARAYANA', 'j97': 'Chartered Accountants',
         'j98': 'Hyderabad, Telangana', 'j99': '9014221011',
@@ -319,6 +312,8 @@ const FRCC3Form = ({
     ['i12', 'i13', 'h14', 'h15', 'h16'].forEach(k => {
       excelData[k] = data['Means of Finance']?.[k] ?? '';
     });
+    // A report saved before this field existed keeps the workbook's own value.
+    if (data['Means of Finance']?.['i17']) excelData['i17'] = data['Means of Finance']['i17'];
 
     // Financial Years
     ['i18', 'i19', 'i20', 'i21'].forEach(k => {
@@ -392,6 +387,10 @@ const FRCC3Form = ({
         if (field.id === 'h16') {
           if (Number(value) < 15) errors[key] = 'Working capital must be 15% or more of turnover';
         }
+        if (field.id === 'i17') {
+          const months = Number(value);
+          if (!Number.isInteger(months) || months < 1 || months > 12) errors[key] = 'Months must be a whole number from 1 to 12';
+        }
       });
     });
     return errors;
@@ -443,6 +442,7 @@ const FRCC3Form = ({
         }
         if (field.id === 'h14') { if (Number(value) <= 0) sectionErrors[key] = 'Interest rate must be greater than 0'; return; }
         if (field.id === 'h16') { if (Number(value) < 15) sectionErrors[key] = 'Working capital must be 15% or more of turnover'; return; }
+        if (field.id === 'i17') { const m = Number(value); if (!Number.isInteger(m) || m < 1 || m > 12) sectionErrors[key] = 'Months must be a whole number from 1 to 12'; }
       });
       if (Object.keys(sectionErrors).length > 0) {
         setFieldErrors(prev => ({ ...prev, ...sectionErrors }));

@@ -2,6 +2,11 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import { getDprWorkflowStatus } from '../../utils/dprWorkflowStatus';
+import {
+  getRequestApplicantEmail,
+  getRequestApplicantPhone,
+  getRequestApplicantText,
+} from '../../pages/customerService/csQueueFilters';
 
 const RequestsQueueTable = ({
   requests,
@@ -70,20 +75,9 @@ const RequestsQueueTable = ({
               </tr>
             ) : (
               requests.map((req) => {
-                 const data = req.submittedData || {};
-                 
-                 // Look up dynamic form field definitions to map name/email fallback
-                 const fields = req.formId?.fields || [];
-                 const nameField = fields.find(f => f.id && (f.id.toLowerCase().includes('name') || f.label?.toLowerCase().includes('name') || f.label?.toLowerCase().includes('applicant')));
-                 const dynamicName = nameField ? data[nameField.id] : null;
-
-                 const emailField = fields.find(f => f.type === 'email' || f.id?.toLowerCase().includes('email') || f.label?.toLowerCase().includes('email'));
-                 const dynamicEmail = emailField ? data[emailField.id] : null;
-
-                 const applicantName = req.customerId?.name || dynamicName || data.name || data.fullname || data.applicantName || data.govt_builtin_name || 'N/A';
-                 const rawEmail = req.customerId?.email || dynamicEmail || data.email || data.applicantEmail || data.govt_builtin_email || '';
-                 const applicantEmail = typeof rawEmail === 'string' && rawEmail.endsWith('@phone.customer.finvois') ? '' : rawEmail;
-                 const applicantPhone = req.customerId?.phone || data.govt_builtin_phone || data.phone || data.mobile || '';
+                 const applicantName = getRequestApplicantText(req) || 'N/A';
+                 const applicantEmail = getRequestApplicantEmail(req);
+                 const applicantPhone = getRequestApplicantPhone(req);
                  const formName = req.formId?.name || 'Deleted Form';
                  const rawDeptName = req.departmentId?.name || 'Unknown Department';
                  const deptName = rawDeptName === 'AP TEST' ? 'AP MSME' : rawDeptName;

@@ -12,6 +12,9 @@ const initialState = {
   loading: false,
   error: null,
   formData: null, // Store form data during wizard process
+  // Cells + session of the last successful apply-form, so report generation can
+  // find that staged workbook or rebuild it from the same cells.
+  appliedForm: null, // { templateId, reportSession, excelData }
   relatedDocuments: []
 };
 
@@ -207,6 +210,16 @@ const reportSlice = createSlice({
         });
         state.loading = false;
         state.generatedExcel = action.payload;
+        {
+          const arg = action.meta?.arg || {};
+          const submitted = arg.formData || {};
+          const excelData = submitted.formData?.excelData || submitted.excelData || null;
+          state.appliedForm = {
+            templateId: arg.templateId || '',
+            reportSession: arg.reportSession || '',
+            excelData: excelData && typeof excelData === 'object' ? excelData : null,
+          };
+        }
         console.log('✅ [Redux applyFormData.fulfilled] State updated - generatedExcel stored');
         console.log('✅ [Redux applyFormData.fulfilled] HTML Content in state:', !!state.generatedExcel?.data?.htmlContent);
         console.log('✅ [Redux applyFormData.fulfilled] HTML JSON Data in state:', !!state.generatedExcel?.data?.htmlJsonData);

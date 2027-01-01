@@ -30,6 +30,9 @@ const PUBLIC_FRANCHISE_PREFIXES = ['/franchises'];
 /** Public department / govt form intake (OTP or Google verification). */
 const PUBLIC_DEPARTMENT_FORM_PREFIXES = ['/report-requests'];
 
+/** Razorpay payment-link return page: the payer may have no Finvois login. */
+const PUBLIC_PAYMENT_RETURN_PATHS = ['/payment-success'];
+
 /**
  * @param {string} [pathname] — defaults to current location
  */
@@ -61,6 +64,9 @@ export function isPublicAppPath(pathname) {
     return true;
   }
   if (PUBLIC_LEAD_FORM_PATHS.some((path) => p === path)) {
+    return true;
+  }
+  if (PUBLIC_PAYMENT_RETURN_PATHS.some((path) => p === path)) {
     return true;
   }
   if (PUBLIC_DEPARTMENT_FORM_PREFIXES.some((prefix) => p === prefix || p.startsWith(`${prefix}/`))) {

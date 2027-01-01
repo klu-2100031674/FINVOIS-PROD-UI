@@ -1,10 +1,16 @@
 /**
  * Payment Success Page
- * Displayed after successful payment
+ * Displayed after successful payment.
+ *
+ * Public route: Razorpay payment links send the payer here, and the payer may be
+ * anyone (customer, relative, bank manager) without a Finvois login. Anonymous
+ * visitors only see a generic message; the payment itself is recorded on the
+ * server by the signed Razorpay webhook, and this page's confirmation call is
+ * just a faster second path.
  */
 
 import { useEffect, useState } from 'react';
-import { useNavigate, useLocation, Link } from 'react-router-dom';
+import { useNavigate, useLocation, Link, Navigate } from 'react-router-dom';
 import {
   CheckCircleIcon,
   DocumentTextIcon,
@@ -20,39 +26,55 @@ const WIZARD_ROLES = ['user', 'company_user', 'company_admin', 'admin', 'agent',
 const PaymentSuccessPage = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user } = useAuth();
+  const { user, isAuthenticated } = useAuth();
   const { order, credits, amount, paymentId } = location.state || {};
   const [openingReport, setOpeningReport] = useState(false);
+  // Anonymous payment-link visitors: 'checking' | 'confirmed' | 'pending' | 'failed' | 'review'
+  const [publicState, setPublicState] = useState('checking');
   const query = new URLSearchParams(location.search);
   const reportId = query.get('reportId') || '';
   const templateId = query.get('templateId') || '';
   const linkStatus = query.get('razorpay_payment_link_status') || '';
+  const isPaymentLinkReturn = Boolean(reportId || linkStatus);
 
   useEffect(() => {
-    if (!reportId) return undefined;
+    if (!isPaymentLinkReturn) return undefined;
     let cancelled = false;
 
     const openReport = async () => {
       setOpeningReport(true);
       if (linkStatus && linkStatus !== 'paid') {
-        navigate('/payment-failure', { replace: true });
+        if (isAuthenticated) navigate('/payment-failure', { replace: true });
+        else setPublicState('failed');
         return;
       }
+      let confirmed = false;
+      let needsReview = false;
       try {
         if (query.get('razorpay_signature')) {
-          await api.post('/reports/payment-link-return', {
-            reportId,
+          const res = await api.post('/reports/payment-link-return', {
             razorpay_payment_id: query.get('razorpay_payment_id') || '',
             razorpay_payment_link_id: query.get('razorpay_payment_link_id') || '',
             razorpay_payment_link_reference_id: query.get('razorpay_payment_link_reference_id') || '',
             razorpay_payment_link_status: linkStatus || 'paid',
             razorpay_signature: query.get('razorpay_signature') || '',
           });
+          confirmed = Boolean(res?.data?.data?.confirmed);
+          needsReview = res?.data?.data?.payment_status === 'needs_review';
         }
       } catch {
-        // The webhook may already have marked the payment. Opening the report still proceeds.
+        // The signed webhook records the payment even if this confirmation call fails.
       }
       if (cancelled) return;
+      if (needsReview) {
+        // Paid for a report that was rejected: Finvois staff have been alerted.
+        setPublicState('review');
+        return;
+      }
+      if (!isAuthenticated || !reportId) {
+        setPublicState(confirmed ? 'confirmed' : 'pending');
+        return;
+      }
       const role = effectiveUserRole(user);
       if (templateId && WIZARD_ROLES.includes(role)) {
         const params = new URLSearchParams({ templateId, paidReportId: reportId });
@@ -66,11 +88,11 @@ const PaymentSuccessPage = () => {
     return () => {
       cancelled = true;
     };
-  }, [reportId, templateId, linkStatus, navigate, user]);
+  }, [reportId, templateId, linkStatus, navigate, user, isAuthenticated, isPaymentLinkReturn]);
 
   // Credit purchases have no report id. Send those visitors back to the dashboard.
   useEffect(() => {
-    if (reportId) return undefined;
+    if (isPaymentLinkReturn || !isAuthenticated) return undefined;
     if (!order && !credits) {
       const timer = setTimeout(() => {
         navigate('/dashboard');
@@ -78,7 +100,47 @@ const PaymentSuccessPage = () => {
       return () => clearTimeout(timer);
     }
     return undefined;
-  }, [order, credits, navigate, reportId]);
+  }, [order, credits, navigate, isPaymentLinkReturn, isAuthenticated]);
+
+  // Payment-link payer without a login: a generic message only — no customer,
+  // report, amount or payment details are shown.
+  if (isPaymentLinkReturn && (!isAuthenticated || !reportId || publicState === 'review')) {
+    const messages = {
+      review: {
+        title: 'Thank you. We received your payment',
+        body: 'Our team will contact you about this report. You do not need to pay again. You can close this page.',
+      },
+      checking: { title: 'Confirming your payment…', body: 'Please wait a moment.' },
+      confirmed: {
+        title: 'Payment received. Thank you!',
+        body: 'Your payment has been recorded. Finvois will share the report once it is ready. You can close this page.',
+      },
+      pending: {
+        title: 'Thank you for your payment',
+        body: 'We are confirming it with the payment gateway. This usually takes a few minutes. You do not need to pay again. You can close this page.',
+      },
+      failed: {
+        title: 'Payment not completed',
+        body: 'The payment was not completed. You can try again with the same payment link.',
+      },
+    };
+    const view = messages[publicState] || messages.checking;
+    const ok = publicState !== 'failed';
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-green-50 to-gray-50 flex items-center justify-center px-4">
+        <div className="bg-white rounded-2xl shadow-xl p-8 text-center max-w-lg w-full">
+          <CheckCircleIcon className={`w-12 h-12 mx-auto mb-4 ${ok ? 'text-green-600' : 'text-gray-400'}`} />
+          <h1 className="text-2xl font-bold text-gray-900 mb-2">{view.title}</h1>
+          <p className="text-gray-600">{view.body}</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Credit purchase pages need a login.
+  if (!isPaymentLinkReturn && !isAuthenticated) {
+    return <Navigate to="/auth" replace />;
+  }
 
   if (reportId) {
     return (

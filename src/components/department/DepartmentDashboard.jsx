@@ -43,6 +43,7 @@ import {
   Legend,
 } from 'chart.js';
 import api, { apiErrorMessage } from '../../api/apiClient';
+import { readPdfBlob } from '../../utils/pdfBlob';
 import toast from 'react-hot-toast';
 import finvoisLogo from '../../assets/finvois.png';
 import RequestChatPanel from './RequestChatPanel';
@@ -63,7 +64,7 @@ async function fetchDeptRequestReportBlob(requestId, kind = 'pdf', inline = fals
 
 async function viewApprovedRequestPdf(requestId) {
   const res = await fetchDeptRequestReportBlob(requestId, 'pdf', true);
-  const blob = new Blob([res.data], { type: 'application/pdf' });
+  const blob = await readPdfBlob(res);
   const url = URL.createObjectURL(blob);
   window.open(url, '_blank', 'noopener,noreferrer');
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
@@ -71,11 +72,9 @@ async function viewApprovedRequestPdf(requestId) {
 
 async function downloadApprovedRequestFile(requestId, kind = 'pdf') {
   const res = await fetchDeptRequestReportBlob(requestId, kind, false);
-  const type =
-    kind === 'excel'
-      ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      : 'application/pdf';
-  const blob = new Blob([res.data], { type });
+  const blob = kind === 'pdf'
+    ? await readPdfBlob(res)
+    : new Blob([res.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -334,6 +333,12 @@ function RequestDetailPanel({ request }) {
   const requestId = request?._id;
   const reportStatus = getDeptReportStatus(request);
   const reportApproved = reportStatus.filterKey === 'generated';
+  const adminReportFileReady = Boolean(
+    request.reportId?.pdf_file_url ||
+    request.reportId?.has_pdf_file ||
+    request.reportId?.excel_file_url ||
+    request.reportId?.has_excel_file
+  );
 
   return (
     <div className="space-y-5 text-sm text-gray-600">
@@ -376,7 +381,7 @@ function RequestDetailPanel({ request }) {
         </div>
       </div>
 
-      {requestId && (keepAdminDownloads ? reportApproved : (canShowReportFileButton(request.reportId, 'pdf') || canShowReportFileButton(request.reportId, 'excel'))) ? (
+      {requestId && (keepAdminDownloads ? adminReportFileReady : (canShowReportFileButton(request.reportId, 'pdf') || canShowReportFileButton(request.reportId, 'excel'))) ? (
         <section>
           <h4 className="text-sm font-semibold text-gray-900 mb-2">Generated report</h4>
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">

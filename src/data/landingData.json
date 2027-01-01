@@ -359,6 +359,11 @@
     "secondaryLink": "/contact",
     "benefits": []
   },
+  "whatsappFloat": {
+    "phone": "918374071011",
+    "message": "Hi, I want to know more about Finvois MSME Services",
+    "label": "Chat on WhatsApp"
+  },
   "footer": {
     "description": "FINVOIS is an AI-powered automated bank-ready DPR tool with Human(CA) on Loop solution focused on credit readiness and business growth.",
     "contact": {

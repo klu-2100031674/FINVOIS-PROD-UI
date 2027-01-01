@@ -7,6 +7,7 @@ const AdminMsmeDprDashboardPage = () => (
       showEmailConfig
       // showDelete // single + multi select/delete
       showGenerateReport
+      showRequestAge
     />
   </AdminLayout>
 );

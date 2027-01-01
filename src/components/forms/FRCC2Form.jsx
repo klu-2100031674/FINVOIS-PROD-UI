@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { buildItemSchedule } from '../../utils/dprSampleFill';
 import {
   DocumentTextIcon,
   CurrencyRupeeIcon,
@@ -131,6 +132,8 @@ const sections = [
       { id: 'h13',  label: 'Working Capital Loan Interest %',               type: 'number', min: 0, max: 100, step: 0.01, required: true },
       { id: 'h14',  label: 'Processing Fees %',                             type: 'number', min: 0, required: true },
       { id: 'h15',  label: 'Working Capital (% of Turnover)',               type: 'number', min: 0, step: 0.01, required: true, note: '15% or more' },
+      // I16 was added to the workbook later. The template value is 6, so that stays the starting value.
+      { id: 'i16',  label: 'No. of Months Interest Charged in 1st Financial Year', type: 'number', min: 1, max: 12, step: 1, required: true, note: 'Whole months, 1 to 12' },
     ]
   },
   {
@@ -221,7 +224,7 @@ const FRCC2Form = ({
       "i3": "", "i4": "", "i5": "", "i6": "", "i7": "", "i8": "", "i9": ""
     },
     "Means of Finance": {
-      "i11": "No", "i12": "", "h13": "", "h14": "", "h15": ""
+      "i11": "No", "i12": "", "h13": "", "h14": "", "h15": "", "i16": 6
     },
     "Financial Years": {
       "i17": "", "i18": "", "k18": ""
@@ -355,6 +358,7 @@ const FRCC2Form = ({
   }, []);
 
   const fillTestData = useCallback(() => {
+    const sampleAssets = buildItemSchedule(fixedAssetsMapping, { amountStart: 1001 });
     setFormData({
       "General Information": {
         "i3": "MEDICAID LABS LLP", "i4": "LLP", "i5": "N Apuroop",
@@ -362,7 +366,7 @@ const FRCC2Form = ({
         "i7": "9876543210", "i8": "Trading sector",
         "i9": "Trading in Pharmaceutical Products"
       },
-      "Means of Finance": { "i11": "No", "i12": 10000000, "h13": 12, "h14": 1, "h15": 15 },
+      "Means of Finance": { "i11": "No", "i12": 10000000, "h13": 12, "h14": 1, "h15": 15, "i16": 6 },
       "Financial Years": { "i17": "2024-25", "i18": "2025-26", "k18": 6 },
       "Audited Financial Statements": {
         "i23": 67000000, "i24": 12000000, "i25": 43000000, "i26": 13000000,
@@ -379,19 +383,8 @@ const FRCC2Form = ({
         "i65": 1000000, "i66": 2900000, "i67": 1750000, "i68": 2500000
       },
       "Projection Assumptions": { ...DEFAULT_ASSUMPTIONS },
-      "Fixed Assets Schedule": {
-        "Plant and Machinery": { items: [{ description: "Packaging Machine", amount: 800000 }, { description: "Conveyor System", amount: 300000 }], total: 1100000 },
-        "Service Equipment":                           { items: [], total: 0 },
-        "Shed Construction and Civil works":           { items: [], total: 0 },
-        "Land":                                        { items: [], total: 0 },
-        "Electrical and Plumbing Items":               { items: [], total: 0 },
-        "Electronic items":                            { items: [], total: 0 },
-        "Furniture and Fittings":                      { items: [{ description: "Office Furniture", amount: 350000 }], total: 350000 },
-        "Vehicles":                                    { items: [], total: 0 },
-        "Live stock":                                  { items: [], total: 0 },
-        "Other Assets (Including Amortisable Assets)": { items: [], total: 0 },
-        "Other Assets (Nil Depreciation)":             { items: [], total: 0 },
-      },
+      "Fixed Assets Schedule": sampleAssets.schedule,
+      ...sampleAssets.mirrors,
       "Prepared By": {
         "bank_name": "SBI", "branch_name": "Main Branch",
         "j123": "PARVEZ AND NARAYANA", "j124": "Chartered Accountants",
@@ -411,7 +404,7 @@ const FRCC2Form = ({
     ['i3','i4','i5','i6','i7','i8','i9'].forEach(k => { excelData[k] = data['General Information'][k]; });
 
     // Means of Finance
-    ['i11','i12','h13','h14','h15'].forEach(k => { excelData[k] = data['Means of Finance'][k]; });
+    ['i11','i12','h13','h14','h15','i16'].forEach(k => { excelData[k] = data['Means of Finance'][k]; });
 
     // Financial Years
     ['i17','i18','k18'].forEach(k => { excelData[k] = data['Financial Years'][k]; });
@@ -533,6 +526,10 @@ const FRCC2Form = ({
           if (Number(value) < 15) errors[key] = 'Working capital must be 15% or more of turnover';
           return;
         }
+        if (field.id === 'i16') {
+          const months = Number(value);
+          if (!Number.isInteger(months) || months < 1 || months > 12) errors[key] = 'Months must be a whole number from 1 to 12';
+        }
         if (field.id === 'k18') {
           const months = Number(value);
           if (months < 1 || months > 12) errors[key] = 'Months must be between 1 and 12';
@@ -618,6 +615,7 @@ const FRCC2Form = ({
           }
           if (field.id === 'h13') { if (Number(value) <= 0) sectionErrors[key] = 'Interest rate must be greater than 0'; return; }
           if (field.id === 'h15') { if (Number(value) < 15) sectionErrors[key] = 'Working capital must be 15% or more of turnover'; return; }
+          if (field.id === 'i16') { const m = Number(value); if (!Number.isInteger(m) || m < 1 || m > 12) sectionErrors[key] = 'Months must be a whole number from 1 to 12'; }
           if (field.id === 'k18') { const m = Number(value); if (m < 1 || m > 12) sectionErrors[key] = 'Months must be between 1 and 12'; }
           if (field.id === 'i77') { const m = Number(value); if (m < 1 || m > 12) sectionErrors[key] = 'Months must be between 1 and 12'; }
           if (field.id === 'i103') { const y = Number(value); if (y < 1) sectionErrors[key] = 'Must be at least 1 year'; }

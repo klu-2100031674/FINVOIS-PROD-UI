@@ -36,6 +36,8 @@ export function formatRoleForDisplay(role, userContext = null) {
   if (r === 'dpr_request_viewer') return 'DPR Request Viewer';
   if (r === 'msme_service') return 'MSME Service Provider';
   if (r === 'customer') return 'Customer';
+  if (r === 'lead_manager') return 'Lead manager';
+  if (r === 'bank_manager') return 'Bank manager';
   if (r === 'user') {
     if (hasCompanyContext(userContext)) return 'Company user';
     return 'User';

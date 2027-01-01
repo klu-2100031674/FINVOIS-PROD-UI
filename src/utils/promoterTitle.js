@@ -107,3 +107,39 @@ export function backgroundSectionTitle(promoters, constitution) {
   const fallback = roleFromConstitution(constitution);
   return fallback ? `${fallback}'s Background & Education` : 'Background & Education';
 }
+
+/** "Proprietor Name" / "Partner Name" / "Director Name" / "Member Name"; '' when no constitution is set. */
+export function personNameLabel(constitution) {
+  const role = roleFromConstitution(constitution);
+  return role ? `${role} Name` : '';
+}
+
+const CONSTITUTION_LABELS = new Set([
+  'sole proprietorship', 'proprietorship', 'sole proprietor', 'partnership', 'partnership firm', 'llp',
+  'limited liability partnership', 'private limited company', 'private limited', 'pvt ltd', 'pvt ltd company',
+  'public limited company', 'public limited', 'company', 'society', 'trust', 'federation', 'huf', 'shg', 'other',
+]);
+
+/** True when the text is a constitution / entity type (never a person's name). */
+export function isConstitutionLabel(value) {
+  const s = String(value || '').toLowerCase().replace(/\./g, ' ').replace(/\s+/g, ' ').trim();
+  return Boolean(s) && CONSTITUTION_LABELS.has(s);
+}
+
+/**
+ * Sharing ratio per constitution:
+ * 'auto100'  - Sole Proprietorship: the proprietor owns 100%, nothing to enter.
+ * 'required' - Partnership / LLP: each partner's share is asked for.
+ * 'optional' - companies (where applicable) and other structures (society, trust, …).
+ */
+export function shareRuleForConstitution(constitution) {
+  switch (normalizeConstitution(constitution)) {
+    case 'Sole Proprietorship':
+      return 'auto100';
+    case 'Partnership':
+    case 'LLP':
+      return 'required';
+    default:
+      return 'optional';
+  }
+}

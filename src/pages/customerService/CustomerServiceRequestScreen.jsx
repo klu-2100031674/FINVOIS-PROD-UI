@@ -15,9 +15,23 @@ import {
   claimExpiresAt,
   getDprWorkflowStatus,
 } from '../../utils/dprWorkflowStatus';
-import { canCreateOrSharePaymentLink, isPayableAmountReady, reportHasGeneratedPdf } from '../../utils/reportDownloadVisibility';
+import {
+  canCreateOrSharePaymentLink,
+  isPayableAmountReady,
+  isPaymentLinkExpired,
+  isReportApprovedForPayment,
+  isReportRejected,
+  reportHasGeneratedPdf,
+  shareablePaymentLink,
+} from '../../utils/reportDownloadVisibility';
 import { displayMsmeLoanType } from '../../utils/msmeLoanTypeDisplay';
+import {
+  getRequestApplicantEmail,
+  getRequestApplicantPhone,
+  getRequestApplicantText,
+} from './csQueueFilters';
 import { isGoldLoanType, isWorkingCapitalOdLoanType, reportTemplatesForLoanType } from '../../utils/partnerLeadLoanTypes';
+import useActiveTemplates from '../../hooks/useActiveTemplates';
 import {
   resolveWcOdChartTemplate,
   wcOdChartTemplateLabel,
@@ -119,6 +133,7 @@ const TEMPLATES_LIST = [
   { id: 'TERM_LOAN_SERVICE_WITHOUT_STOCK', name: 'term loan without stock' },
   { id: 'TERM_LOAN_CC', name: 'Term Loan + CC' },
   { id: 'TERM_LOAN_MANUFACTURING_SERVICE_WITH_STOCK', name: 'Term Loan With Stock Form' },
+  { id: 'STOCK_FORM', name: 'Stock Form' },
   { id: 'TERM_LOAN_EV_VEHICLE', name: 'EV Commercial Vehicle' },
   { id: 'TERM_LOAN_OTHER_THAN_EV_VEHICLE', name: 'Other Than EV Commercial Vehicle' },
   { id: 'TERM_LOAN_JCB_VEHICLE', name: 'JCB Vehicle' },
@@ -283,8 +298,8 @@ const requestLoanType = (request) =>
     'loanType',
   ]);
 
-const templatesForRequest = (request) =>
-  reportTemplatesForLoanType(TEMPLATES_LIST, requestLoanType(request));
+const templatesForRequest = (request, isTemplateActive) =>
+  reportTemplatesForLoanType(TEMPLATES_LIST, requestLoanType(request)).filter((item) => isTemplateActive(item.id));
 
 const isCsHiddenStampField = (field) => {
   const id = String(field?.id || '').toLowerCase();
@@ -504,38 +519,8 @@ const CustomerServiceRequestScreen = () => {
       setRequest(reqData);
 
       if (reqData && reqData.submittedData) {
-        const data = reqData.submittedData;
-        const fields = reqData.formId?.fields || [];
-        const emailField = fields.find(
-          (f) => f.type === 'email' || f.id === 'govt_builtin_email' || f.id?.toLowerCase().includes('email')
-        );
-        const phoneField = fields.find(
-          (f) =>
-            f.type === 'phone' ||
-            f.id === 'govt_builtin_phone' ||
-            f.id?.toLowerCase().includes('phone') ||
-            f.id?.toLowerCase().includes('mobile')
-        );
-        const applicantEmail =
-          data.govt_builtin_email ||
-          (emailField ? data[emailField.id] : '') ||
-          reqData.customerId?.email ||
-          data.email ||
-          data.applicantEmail ||
-          '';
-        const applicantPhone =
-          data.govt_builtin_phone ||
-          (phoneField ? data[phoneField.id] : '') ||
-          reqData.customerId?.phone ||
-          data.phone ||
-          data.mobile ||
-          data.applicantPhone ||
-          '';
-        // Ignore internal placeholder emails used for phone-only customers
-        const isPlaceholderEmail =
-          typeof applicantEmail === 'string' && applicantEmail.endsWith('@phone.customer.finvois');
-        setEmailValue(isPlaceholderEmail ? '' : applicantEmail);
-        setPhoneValue(applicantPhone);
+        setEmailValue(getRequestApplicantEmail(reqData));
+        setPhoneValue(getRequestApplicantPhone(reqData));
       }
     } catch (err) {
       if (!silent) {
@@ -552,10 +537,11 @@ const CustomerServiceRequestScreen = () => {
   }, [fetchRequestDetails]);
 
   const autoSelectRequestKeyRef = useRef(null);
+  const isTemplateActive = useActiveTemplates();
 
   useEffect(() => {
     if (!request) return;
-    const visible = templatesForRequest(request);
+    const visible = templatesForRequest(request, isTemplateActive);
     const loanType = requestLoanType(request);
     const suggestedRaw = String(suggestedTemplateIdFromData(request?.submittedData) || '')
       .trim()
@@ -573,11 +559,20 @@ const CustomerServiceRequestScreen = () => {
     if (!visible.some((item) => item.id === selectedTemplate)) {
       setSelectedTemplate(suggestedMatch ? suggestedMatch.id : fallback);
     }
-  }, [request, selectedTemplate, id]);
+  }, [request, selectedTemplate, id, isTemplateActive]);
 
   useEffect(() => {
     const validationStatus = request?.reportId?.validation_status;
-    const shouldPoll = Boolean(request?.reportId && PENDING_REPORT_STATUSES.includes(validationStatus));
+    const waitingForPaymentLink = Boolean(
+      request?.reportId &&
+      validationStatus === 'approved' &&
+      isPayableAmountReady(request) &&
+      !shareablePaymentLink(request)
+    );
+    const shouldPoll = Boolean(
+      request?.reportId &&
+      (PENDING_REPORT_STATUSES.includes(validationStatus) || waitingForPaymentLink)
+    );
 
     if (!shouldPoll) {
       setStatusPolling(false);
@@ -590,7 +585,15 @@ const CustomerServiceRequestScreen = () => {
     }, STATUS_POLL_INTERVAL_MS);
 
     return () => clearInterval(intervalId);
-  }, [request?.reportId?.validation_status, request?.reportId, fetchRequestDetails]);
+  }, [
+    request?.reportId?.validation_status,
+    request?.reportId,
+    request?.reportId?.payment?.amount,
+    request?.reportId?.payment?.amount_set_at,
+    request?.reportId?.payment?.payment_link_url,
+    request?.reportId?.payment?.status,
+    fetchRequestDetails,
+  ]);
 
   useEffect(() => {
     const expiresAt = claimExpiresAt(request);
@@ -716,8 +719,10 @@ const CustomerServiceRequestScreen = () => {
     if (!reportId) return;
     setSendingPaymentRequest(true);
     try {
-      await api.post(`/reports/${reportId}/send-payment-request`);
-      toast.success('Payment request sent to the customer');
+      const res = await api.post(`/reports/${reportId}/send-payment-request`);
+      const result = res?.data?.data || {};
+      if (result.warning) toast.error(result.warning);
+      else toast.success('Payment request sent to the customer');
       fetchRequestDetails({ silent: true });
     } catch (err) {
       toast.error(apiErrorMessage(err, 'Failed to send payment request'));
@@ -727,9 +732,13 @@ const CustomerServiceRequestScreen = () => {
   };
 
   const handleCopyPaymentLink = async () => {
-    const link = request?.reportId?.payment?.payment_link_url;
+    const link = shareablePaymentLink(request);
     if (!link) {
-      toast.error('No payment link yet. Send a payment request first.');
+      toast.error(
+        isPaymentLinkExpired(request)
+          ? 'This payment link has expired. Click "Send / resend payment request" to create a fresh one.'
+          : 'No payment link yet. Send a payment request first.'
+      );
       return;
     }
     try {
@@ -759,7 +768,7 @@ const CustomerServiceRequestScreen = () => {
       return;
     }
     if (alreadyGenerated && paymentData?.generate_without_payment) {
-      toast.success('Payment request sent. The existing report was not regenerated.');
+      toast.success('The existing report was not regenerated.');
       fetchRequestDetails({ silent: true });
       return;
     }
@@ -785,7 +794,8 @@ const CustomerServiceRequestScreen = () => {
   const reportStatusMeta = request?.reportId ? getReportStatusMeta(reportValidationStatus) : null;
   const paymentCompleted = request?.reportId?.payment?.status === 'completed';
   const canSendReport = isOwner() && request?.reportId && isReportApproved && paymentCompleted;
-  const isPaymentPending = isPayableAmountReady(request);
+  // A rejected report has no payment: its links were cancelled at rejection.
+  const isPaymentPending = isPayableAmountReady(request) && !isReportRejected(request);
   const canSharePaymentLink = canCreateOrSharePaymentLink(request);
   const pdfReadyForPaymentLink = reportHasGeneratedPdf(request);
   const billedToCustomer = request?.reportId?.payment?.billed_to === 'customer';
@@ -827,22 +837,15 @@ const CustomerServiceRequestScreen = () => {
     );
   }
 
-  const data = request.submittedData || {};
-  
-  const fields = request.formId?.fields || [];
-  const nameField = fields.find(f => f.id && (f.id.toLowerCase().includes('name') || f.label?.toLowerCase().includes('name') || f.label?.toLowerCase().includes('applicant')));
-  const dynamicName = nameField ? data[nameField.id] : null;
-
-  const emailField = fields.find(f => f.type === 'email' || f.id?.toLowerCase().includes('email') || f.label?.toLowerCase().includes('email'));
-  const dynamicEmail = emailField ? data[emailField.id] : null;
-
-  const phoneField = fields.find(f => f.type === 'phone' || f.id?.toLowerCase().includes('phone') || f.id?.toLowerCase().includes('mobile') || f.label?.toLowerCase().includes('phone') || f.label?.toLowerCase().includes('whatsapp'));
-  const dynamicPhone = phoneField ? data[phoneField.id] : null;
-
-  const applicantName = request.customerId?.name || dynamicName || data.name || data.fullname || data.applicantName || data.govt_builtin_name || 'N/A';
-  const rawApplicantEmail = request.customerId?.email || dynamicEmail || data.email || data.applicantEmail || data.govt_builtin_email || '';
-  const applicantEmail = rawApplicantEmail.endsWith('@phone.customer.finvois') ? '—' : (rawApplicantEmail || '—');
-  const applicantPhone = request.customerId?.phone || dynamicPhone || data.phone || data.mobile || data.applicantPhone || data.govt_builtin_phone || 'N/A';
+  const applicantName = getRequestApplicantText(request) || 'N/A';
+  const applicantEmail = getRequestApplicantEmail(request) || '—';
+  const applicantPhone = getRequestApplicantPhone(request) || 'N/A';
+  const customerProfile = request.customerId && typeof request.customerId === 'object' ? request.customerId : null;
+  const profileName = String(customerProfile?.name || '').trim() || '—';
+  const rawProfileEmail = String(customerProfile?.email || '').trim();
+  const profileEmail =
+    rawProfileEmail && !rawProfileEmail.endsWith('@phone.customer.finvois') ? rawProfileEmail : '—';
+  const profilePhone = String(customerProfile?.phone || '').trim() || '—';
 
   return (
     <ClientLayout>
@@ -915,6 +918,28 @@ const CustomerServiceRequestScreen = () => {
                 </span>
               )}
             </div>
+          </div>
+
+          <div className="bg-white rounded-xl shadow-md border border-gray-200 p-6">
+            <h2 className="text-lg font-bold text-gray-800 mb-4 border-b pb-2">Customer Account Profile</h2>
+            {customerProfile ? (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm text-gray-700">
+                <div>
+                  <span className="block text-xs font-semibold text-gray-500 mb-1">Name</span>
+                  <span className="font-medium text-gray-900 break-all">{profileName}</span>
+                </div>
+                <div>
+                  <span className="block text-xs font-semibold text-gray-500 mb-1">Email</span>
+                  <span className="font-medium text-gray-900 break-all">{profileEmail}</span>
+                </div>
+                <div>
+                  <span className="block text-xs font-semibold text-gray-500 mb-1">Phone</span>
+                  <span className="font-medium text-gray-900 break-all">{profilePhone}</span>
+                </div>
+              </div>
+            ) : (
+              <p className="text-sm text-gray-500">No customer account is linked to this request.</p>
+            )}
           </div>
 
           {/* Form Responses Data */}
@@ -1155,7 +1180,17 @@ const CustomerServiceRequestScreen = () => {
                         Payment link is available only after the PDF is generated.
                       </p>
                     )}
-                    {canSharePaymentLink && request.reportId?.payment?.payment_link_url && (
+                    {pdfReadyForPaymentLink && !isReportApprovedForPayment(request) && (
+                      <p className="text-xs text-amber-800">
+                        Payment link is available after CA approval. The customer gets it automatically then.
+                      </p>
+                    )}
+                    {canSharePaymentLink && isPaymentLinkExpired(request) && (
+                      <p className="text-xs text-amber-800">
+                        The last payment link has expired. "Send / resend payment request" creates a fresh one.
+                      </p>
+                    )}
+                    {canSharePaymentLink && shareablePaymentLink(request) && (
                       <button
                         type="button"
                         onClick={handleCopyPaymentLink}
@@ -1218,7 +1253,7 @@ const CustomerServiceRequestScreen = () => {
                     onChange={(e) => setSelectedTemplate(e.target.value)}
                     className="w-full text-sm border border-gray-300 rounded px-2.5 py-1.5 focus:ring-1 focus:ring-[#7e22ce]"
                   >
-                    {templatesForRequest(request).map(t => (
+                    {templatesForRequest(request, isTemplateActive).map(t => (
                       <option key={t.id} value={t.id}>{t.name}</option>
                     ))}
                   </select>

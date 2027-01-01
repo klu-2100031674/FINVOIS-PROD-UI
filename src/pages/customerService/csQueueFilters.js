@@ -60,6 +60,11 @@ function caState(req) {
 export function getRequestApplicantText(req = {}) {
   const data = req.submittedData || {};
   const fields = req.formId?.fields || [];
+  const formName = String(
+    data.govt_builtin_name || data.applicantName || data.name || data.fullname || ''
+  ).trim();
+  if (formName) return formName;
+
   const nameField = fields.find(
     (f) =>
       f.id &&
@@ -68,46 +73,44 @@ export function getRequestApplicantText(req = {}) {
         f.label?.toLowerCase().includes('applicant'))
   );
   const dynamicName = nameField ? data[nameField.id] : null;
-  return (
-    req.customerId?.name ||
-    dynamicName ||
-    data.govt_builtin_name ||
-    data.applicantName ||
-    data.name ||
-    data.fullname ||
-    ''
+  return String(dynamicName || '').trim();
+}
+
+function usableFormEmail(value) {
+  const email = String(value || '').trim();
+  if (!email || email.endsWith('@phone.customer.finvois')) return '';
+  return email;
+}
+
+export function getRequestApplicantEmail(req = {}) {
+  const data = req.submittedData || {};
+  const fields = req.formId?.fields || [];
+  const formEmail = usableFormEmail(data.govt_builtin_email || data.applicantEmail || data.email);
+  if (formEmail) return formEmail;
+
+  const emailField = fields.find(
+    (f) => f.id === 'govt_builtin_email' || f.type === 'email'
   );
+  return usableFormEmail(emailField ? data[emailField.id] : '');
+}
+
+export function getRequestApplicantPhone(req = {}) {
+  const data = req.submittedData || {};
+  const fields = req.formId?.fields || [];
+  const formPhone = String(
+    data.govt_builtin_phone || data.applicantPhone || data.phone || data.mobile || data.mobileNumber || ''
+  ).trim();
+  if (formPhone) return formPhone;
+
+  const phoneField = fields.find(
+    (f) => f.id === 'govt_builtin_phone' || f.type === 'phone'
+  );
+  return String(phoneField ? data[phoneField.id] || '' : '').trim();
 }
 
 export function getRequestApplicantContacts(req = {}) {
-  const data = req.submittedData || {};
-  const fields = req.formId?.fields || [];
-  const emailField = fields.find(
-    (f) =>
-      f.type === 'email' ||
-      f.id?.toLowerCase().includes('email') ||
-      f.label?.toLowerCase().includes('email')
-  );
-  const dynamicEmail = emailField ? data[emailField.id] : null;
-  const rawEmail =
-    req.customerId?.email ||
-    dynamicEmail ||
-    data.govt_builtin_email ||
-    data.email ||
-    data.applicantEmail ||
-    '';
-  const email =
-    typeof rawEmail === 'string' && rawEmail.endsWith('@phone.customer.finvois')
-      ? ''
-      : String(rawEmail || '').trim();
-  const phone = String(
-    req.customerId?.phone ||
-      data.govt_builtin_phone ||
-      data.phone ||
-      data.mobile ||
-      data.mobileNumber ||
-      ''
-  ).trim();
+  const email = getRequestApplicantEmail(req);
+  const phone = getRequestApplicantPhone(req);
 
   return {
     name: String(getRequestApplicantText(req) || '').trim(),

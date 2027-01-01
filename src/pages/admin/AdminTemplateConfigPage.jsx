@@ -13,10 +13,15 @@ import {
   ChevronUp,
   Settings,
   Upload,
-  RefreshCw
+  Download,
+  RefreshCw,
+  ArrowUp,
+  ArrowDown
 } from 'lucide-react';
 import { AdminLayout } from '../../components/layouts';
-import api from '../../api/apiClient';
+import api, { apiErrorMessage } from '../../api/apiClient';
+import ImportTemplatesModal from '../../components/admin/ImportTemplatesModal';
+import { downloadTemplateConfigExport } from '../../utils/templateConfigExport';
 import toast from 'react-hot-toast';
 
 const REPORT_TYPES = [
@@ -30,6 +35,61 @@ const REPORT_TYPES = [
   { value: 'OTHER', label: 'Other' }
 ];
 
+const parseSheetNames = (text) => text.split(',').map((name) => name.trim()).filter(Boolean);
+
+/** Comma-separated sheet names. Keeps the typed text, so commas and spaces can be entered. */
+const SheetNamesInput = ({ label, value, onChange, placeholder }) => {
+  const [text, setText] = useState(value.join(', '));
+  return (
+    <label className="block">
+      <span className="block text-sm font-medium text-gray-700 mb-1">{label}</span>
+      <input
+        type="text"
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          onChange(parseSheetNames(e.target.value));
+        }}
+        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+        placeholder={placeholder}
+      />
+    </label>
+  );
+};
+
+/** Rows in the given order of sheet names; names that are not listed stay at the end. */
+const sortSheetRows = (rows, order = []) => {
+  const rank = (row) => {
+    const position = order.indexOf(row.sheet_name);
+    return position === -1 ? order.length : position;
+  };
+  return [...rows].sort((a, b) => rank(a) - rank(b));
+};
+
+const WORKBOOK_NAMES = { default: 'up to 7 years', above_7_years: 'above 7 years' };
+
+/** Where a sheet cannot be offered or printed, e.g. "Hidden in workbook (above 7 years)". */
+const getAvailabilityNotes = (availability = {}) => {
+  const workbooks = Object.entries(availability);
+  return workbooks
+    .filter(([, state]) => state !== 'available')
+    .map(([workbook, state]) => {
+      const problem = state === 'hidden' ? 'Hidden in workbook' : 'Not in workbook';
+      return workbooks.length > 1 ? `${problem} (${WORKBOOK_NAMES[workbook]})` : problem;
+    });
+};
+
+// Analysis sheets and workbook of an existing template are sent only when changed
+const EMPTY_REPORT_SETTINGS = {
+  analysisChanged: false,
+  analysisReordered: false,
+  path: '',
+  pathAbove7: '',
+  savedPath: '',
+  savedPathAbove7: '',
+  effective: null, // what report generation uses now (from the API)
+};
+
 const AdminTemplateConfigPage = () => {
   const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -39,6 +99,8 @@ const AdminTemplateConfigPage = () => {
   const [selectedTemplate, setSelectedTemplate] = useState(null);
   const [expandedTemplate, setExpandedTemplate] = useState(null);
   const [migrating, setMigrating] = useState(false);
+  const [importPreview, setImportPreview] = useState(null);
+  const [exporting, setExporting] = useState(false);
   
   const [formData, setFormData] = useState({
     template_id: '',
@@ -62,11 +124,12 @@ const AdminTemplateConfigPage = () => {
     display_order: 0
   });
 
+  const [reportSettings, setReportSettings] = useState(EMPTY_REPORT_SETTINGS);
+
   const [pricingData, setPricingData] = useState({
     base_price: 0,
     credits_required: 1,
     currency: 'INR',
-    discount_percentage: 0,
     sheet_pricing: []
   });
 
@@ -77,30 +140,57 @@ const AdminTemplateConfigPage = () => {
   const fetchTemplates = async () => {
     try {
       setLoading(true);
-      const response = await api.get('/template-config/admin/all');
+      const response = await api.get('/template-config/admin/all', { params: { limit: 100 } });
       setTemplates(response.data?.data?.templates || []);
     } catch (error) {
       console.error('Error fetching templates:', error);
-      toast.error('Failed to fetch templates');
+      toast.error(apiErrorMessage(error, 'Failed to fetch templates'));
     } finally {
       setLoading(false);
     }
   };
 
-  const handleMigrateFromMeta = async () => {
-    if (!window.confirm('This will import all templates from meta.json. Continue?')) {
-      return;
-    }
-    
+  const handlePreviewImport = async () => {
     try {
       setMigrating(true);
       const response = await api.post('/template-config/migrate-from-meta');
-      toast.success(`Migration complete! Created: ${response.data.data.created}, Updated: ${response.data.data.updated}`);
-      fetchTemplates();
+      setImportPreview(response.data.data.templates);
     } catch (error) {
-      toast.error('Migration failed: ' + (error.response?.data?.error || error.message));
+      toast.error(apiErrorMessage(error, 'The import could not be prepared'));
     } finally {
       setMigrating(false);
+    }
+  };
+
+  const handleConfirmImport = async () => {
+    try {
+      setMigrating(true);
+      const response = await api.post('/template-config/migrate-from-meta', { confirm: true });
+      const { created, updated, unchanged, errors = [] } = response.data.data;
+      toast.success(`Import complete. Created: ${created}, filled in: ${updated}, skipped: ${unchanged}`);
+      if (errors.length) {
+        toast.error(`Not imported: ${errors.map((item) => `${item.id} (${item.error})`).join(', ')}`);
+      }
+      setImportPreview(null);
+      fetchTemplates();
+    } catch (error) {
+      toast.error(apiErrorMessage(error, 'Import failed'));
+    } finally {
+      setMigrating(false);
+    }
+  };
+
+  const handleExport = async (event) => {
+    if (event.detail > 1) return; // the second click of a double click
+    try {
+      setExporting(true);
+      const response = await api.get('/template-config/admin/export', { responseType: 'blob' });
+      const { count, fileName } = await downloadTemplateConfigExport(response.data);
+      toast.success(`Downloaded ${count} template records: ${fileName}`);
+    } catch (error) {
+      toast.error(apiErrorMessage(error, 'The template configuration could not be downloaded'));
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -124,31 +214,69 @@ const AdminTemplateConfigPage = () => {
     }
   };
 
-  const handleArrayInput = (field, value) => {
-    // Split by comma and trim whitespace
-    const items = value.split(',').map(s => s.trim()).filter(s => s);
-    setFormData(prev => ({
-      ...prev,
-      [field]: items
-    }));
+  const setSheetList = (field) => (sheets) => {
+    setFormData(prev => ({ ...prev, [field]: sheets }));
+  };
+
+  const updateReportSettings = (changes) => {
+    setReportSettings(prev => ({ ...prev, ...changes }));
+  };
+
+  const loadReportSettings = async (template) => {
+    const path = template.excel_file?.path || '';
+    const pathAbove7 = template.excel_file?.path_above_7_years || '';
+    const templateId = template.template_id;
+    setReportSettings({
+      ...EMPTY_REPORT_SETTINGS, templateId, path, pathAbove7, savedPath: path, savedPathAbove7: pathAbove7
+    });
+    try {
+      const response = await api.get(`/template-config/admin/${encodeURIComponent(templateId)}/report-config`);
+      const effective = response.data.data;
+      setReportSettings(prev => {
+        // Another template may have been opened while this one was loading
+        if (prev.templateId !== templateId) return prev;
+        return { ...prev, effective };
+      });
+      // Show the analysis sheets in the order they are printed
+      setFormData(prev => (prev.template_id === templateId
+        ? { ...prev, analysis_sheets: sortSheetRows(prev.analysis_sheets, effective.analysis_sheet_order) }
+        : prev));
+    } catch (error) {
+      toast.error(apiErrorMessage(error, 'Failed to load the report sheets of this template'));
+    }
+  };
+
+  /** Workbook paths and the order flag, only when changed, so other edits never freeze the default order. */
+  const getReportSettingChanges = () => {
+    const { analysisReordered, path, pathAbove7, savedPath, savedPathAbove7 } = reportSettings;
+    const excelFile = {
+      ...(path.trim() !== savedPath && { path: path.trim() }),
+      ...(pathAbove7.trim() !== savedPathAbove7 && { path_above_7_years: pathAbove7.trim() })
+    };
+    return {
+      ...(analysisReordered && { analysis_order_configured: true }),
+      ...(Object.keys(excelFile).length > 0 && { excel_file: excelFile })
+    };
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const payload = { ...formData, ...getReportSettingChanges() };
+    if (editMode && !reportSettings.analysisChanged) delete payload.analysis_sheets;
     
     try {
       if (editMode && selectedTemplate) {
-        await api.put(`/template-config/${selectedTemplate.template_id}`, formData);
+        await api.put(`/template-config/${encodeURIComponent(selectedTemplate.template_id)}`, payload);
         toast.success('Template updated successfully');
       } else {
-        await api.post('/template-config', formData);
+        await api.post('/template-config', payload);
         toast.success('Template created successfully');
       }
       
       fetchTemplates();
       resetForm();
     } catch (error) {
-      toast.error(error.response?.data?.error || 'Failed to save template');
+      toast.error(apiErrorMessage(error, 'Failed to save template'));
     }
   };
 
@@ -174,6 +302,7 @@ const AdminTemplateConfigPage = () => {
     });
     setEditMode(true);
     setShowModal(true);
+    loadReportSettings(template);
   };
 
   const handleEditPricing = (template) => {
@@ -182,7 +311,6 @@ const AdminTemplateConfigPage = () => {
       base_price: template.pricing?.base_price || 0,
       credits_required: template.pricing?.credits_required || 1,
       currency: template.pricing?.currency || 'INR',
-      discount_percentage: template.pricing?.discount_percentage || 0,
       sheet_pricing: template.pricing?.sheet_pricing || []
     });
     setShowPricingModal(true);
@@ -195,7 +323,7 @@ const AdminTemplateConfigPage = () => {
       fetchTemplates();
       setShowPricingModal(false);
     } catch (error) {
-      toast.error('Failed to update pricing');
+      toast.error(apiErrorMessage(error, 'Failed to update pricing'));
     }
   };
 
@@ -225,31 +353,39 @@ const AdminTemplateConfigPage = () => {
     }));
   };
 
+  const updateAnalysisSheets = (update) => {
+    setFormData(prev => ({ ...prev, analysis_sheets: update(prev.analysis_sheets) }));
+    updateReportSettings({ analysisChanged: true });
+  };
+
   const handleAddAnalysisSheet = () => {
-    setFormData(prev => ({
-      ...prev,
-      analysis_sheets: [
-        ...prev.analysis_sheets,
-        { sheet_name: '', display_name: '', required: false, is_visible: true, amount_display: '' }
-      ]
-    }));
+    updateAnalysisSheets(sheets => [
+      ...sheets,
+      { sheet_name: '', display_name: '', required: false, is_visible: true, amount_display: '' }
+    ]);
   };
 
   const handleAnalysisSheetChange = (index, field, value) => {
-    setFormData(prev => ({
-      ...prev,
-      analysis_sheets: prev.analysis_sheets.map((sheet, i) => 
-        i === index ? { ...sheet, [field]: value } : sheet
-      )
-    }));
+    updateAnalysisSheets(sheets => sheets.map((sheet, i) =>
+      i === index ? { ...sheet, [field]: value } : sheet
+    ));
   };
 
   const handleRemoveAnalysisSheet = (index) => {
-    setFormData(prev => ({
-      ...prev,
-      analysis_sheets: prev.analysis_sheets.filter((_, i) => i !== index)
-    }));
+    updateAnalysisSheets(sheets => sheets.filter((_, i) => i !== index));
   };
+
+  const handleMoveAnalysisSheet = (index, offset) => {
+    updateAnalysisSheets(sheets => {
+      const next = [...sheets];
+      [next[index], next[index + offset]] = [next[index + offset], next[index]];
+      return next;
+    });
+    updateReportSettings({ analysisReordered: true });
+  };
+
+  // The rows of an existing template are in print order once its settings are loaded
+  const canMoveAnalysisSheets = !editMode || Boolean(reportSettings.effective);
 
   const handleDelete = async (templateId) => {
     if (window.confirm('Are you sure you want to delete this template?')) {
@@ -258,7 +394,7 @@ const AdminTemplateConfigPage = () => {
         toast.success('Template deleted successfully');
         fetchTemplates();
       } catch (error) {
-        toast.error('Failed to delete template');
+        toast.error(apiErrorMessage(error, 'Failed to delete template'));
       }
     }
   };
@@ -271,7 +407,7 @@ const AdminTemplateConfigPage = () => {
       toast.success(`Template ${template.is_active ? 'deactivated' : 'activated'}`);
       fetchTemplates();
     } catch (error) {
-      toast.error('Failed to update status');
+      toast.error(apiErrorMessage(error, 'Failed to update status'));
     }
   };
 
@@ -294,9 +430,15 @@ const AdminTemplateConfigPage = () => {
       is_featured: false,
       display_order: 0
     });
+    setReportSettings(EMPTY_REPORT_SETTINGS);
     setSelectedTemplate(null);
     setEditMode(false);
     setShowModal(false);
+  };
+
+  const handleAddTemplate = () => {
+    resetForm();
+    setShowModal(true);
   };
 
   if (loading) {
@@ -319,15 +461,29 @@ const AdminTemplateConfigPage = () => {
         </div>
         <div className="flex gap-3 mt-4 md:mt-0">
           <button
-            onClick={handleMigrateFromMeta}
+            onClick={handlePreviewImport}
             disabled={migrating}
             className="flex items-center px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors disabled:opacity-50"
           >
             <RefreshCw size={18} className={`mr-2 ${migrating ? 'animate-spin' : ''}`} />
-            {migrating ? 'Migrating...' : 'Import from meta.json'}
+            {migrating ? 'Checking...' : 'Import from meta.json'}
           </button>
           <button
-            onClick={() => setShowModal(true)}
+            onClick={handleExport}
+            disabled={exporting}
+            className="flex items-center px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors disabled:opacity-50"
+          >
+            <Download size={18} className={`mr-2 ${exporting ? 'animate-pulse' : ''}`} />
+            {/* The label keeps its space, so that the buttons beside it do not move under the pointer */}
+            <span className="grid">
+              <span className={`col-start-1 row-start-1 ${exporting ? 'invisible' : ''}`}>
+                Download Complete Template Config (JSON)
+              </span>
+              {exporting && <span className="col-start-1 row-start-1 self-center">Downloading...</span>}
+            </span>
+          </button>
+          <button
+            onClick={handleAddTemplate}
             className="flex items-center px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors"
           >
             <Plus size={18} className="mr-2" />
@@ -343,7 +499,7 @@ const AdminTemplateConfigPage = () => {
             <FileSpreadsheet className="mx-auto text-gray-300" size={48} />
             <p className="text-gray-500 mt-4">No templates configured yet</p>
             <p className="text-sm text-gray-400 mt-2">
-              Click "Import from meta.json" to migrate existing templates
+              Click "Import from meta.json" to create the standard templates
             </p>
           </div>
         ) : (
@@ -383,13 +539,10 @@ const AdminTemplateConfigPage = () => {
                     {/* Pricing Badge */}
                     <div className="text-right mr-4">
                       <p className="text-xl font-bold text-gray-800">
-                        ₹{template.effective_price || template.pricing?.base_price || 0}
+                        ₹{template.effective_price ?? template.pricing?.base_price ?? 0}
                       </p>
                       <p className="text-xs text-gray-500">
                         {template.pricing?.credits_required || 1} credit(s)
-                        {template.pricing?.discount_percentage > 0 && (
-                          <span className="text-green-600 ml-1">({template.pricing.discount_percentage}% off)</span>
-                        )}
                       </p>
                     </div>
                     
@@ -643,49 +796,71 @@ const AdminTemplateConfigPage = () => {
                 <h3 className="text-lg font-medium text-gray-800 mb-4">Sheet Configuration</h3>
                 
                 <div className="space-y-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Initial Hide (comma-separated sheet names)
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <label className="block">
+                      <span className="block text-sm font-medium text-gray-700 mb-1">Workbook (in templates/excel)</span>
+                      <input
+                        type="text"
+                        value={reportSettings.path}
+                        onChange={(e) => updateReportSettings({ path: e.target.value })}
+                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                        placeholder="CC Loans/format CC1.xlsx"
+                      />
+                      {reportSettings.effective?.workbook && (
+                        <span className="text-xs text-gray-500">In use: {reportSettings.effective.workbook}</span>
+                      )}
                     </label>
-                    <input
-                      type="text"
-                      value={formData.initial_hide.join(', ')}
-                      onChange={(e) => handleArrayInput('initial_hide', e.target.value)}
-                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
-                      placeholder="Sheet1, Sheet2, Sheet3"
-                    />
-                  </div>
-                  
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Initial Remove Formulas (comma-separated)
+                    <label className="block">
+                      <span className="block text-sm font-medium text-gray-700 mb-1">Workbook above 7 years (optional)</span>
+                      <input
+                        type="text"
+                        value={reportSettings.pathAbove7}
+                        onChange={(e) => updateReportSettings({ pathAbove7: e.target.value })}
+                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                        placeholder="More than 7 years/..."
+                      />
+                      {reportSettings.effective?.workbook_above_7_years && (
+                        <span className="text-xs text-gray-500">In use: {reportSettings.effective.workbook_above_7_years}</span>
+                      )}
                     </label>
-                    <input
-                      type="text"
-                      value={formData.initial_remove_formulas.join(', ')}
-                      onChange={(e) => handleArrayInput('initial_remove_formulas', e.target.value)}
-                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
-                      placeholder="FinalWorkings"
-                    />
                   </div>
-                  
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      After Generate - Lock Sheets (comma-separated)
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.after_generate_lock.join(', ')}
-                      onChange={(e) => handleArrayInput('after_generate_lock', e.target.value)}
-                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
-                      placeholder="Coverpage"
-                    />
-                  </div>
+
+                  {reportSettings.effective?.warnings?.length > 0 && (
+                    <ul className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3 space-y-1">
+                      {reportSettings.effective.warnings.map((warning) => (
+                        <li key={warning}>{warning}</li>
+                      ))}
+                    </ul>
+                  )}
+
+                  <SheetNamesInput
+                    label="Initial Hide (comma-separated sheet names)"
+                    value={formData.initial_hide}
+                    onChange={setSheetList('initial_hide')}
+                    placeholder="Sheet1, Sheet2, Sheet3"
+                  />
+
+                  <SheetNamesInput
+                    label="Initial Remove Formulas (comma-separated)"
+                    value={formData.initial_remove_formulas}
+                    onChange={setSheetList('initial_remove_formulas')}
+                    placeholder="FinalWorkings"
+                  />
+
+                  <SheetNamesInput
+                    label="After Generate - Lock Sheets (comma-separated)"
+                    value={formData.after_generate_lock}
+                    onChange={setSheetList('after_generate_lock')}
+                    placeholder="Coverpage"
+                  />
 
                   {/* Analysis Sheets Configuration */}
                   <div className="border-t border-gray-100 pt-4">
                     <div className="flex justify-between items-center mb-3">
-                      <h4 className="text-sm font-medium text-gray-700">Analysis Sheets (Term Loan Only)</h4>
+                      <div>
+                        <h4 className="text-sm font-medium text-gray-700">Analysis Sheets (Term Loan Only)</h4>
+                        <p className="text-xs text-gray-500">Printed in this order. The cover page is always first.</p>
+                      </div>
                       <button
                         type="button"
                         onClick={handleAddAnalysisSheet}
@@ -704,13 +879,20 @@ const AdminTemplateConfigPage = () => {
                       <div className="col-span-3">
                         <span className="text-xs font-semibold text-gray-700">Display Name</span>
                       </div>
-                      <div className="col-span-3">
+                      <div className="col-span-2">
                         <span className="text-xs font-semibold text-gray-700">Amount Display</span>
                       </div>
                       <div className="col-span-3">
                         <span className="text-xs font-semibold text-gray-700">Include / Visible</span>
                       </div>
+                      <div className="col-span-2 text-right">
+                        <span className="text-xs font-semibold text-gray-700">Order</span>
+                      </div>
                     </div>
+
+                    <datalist id="template-workbook-tabs">
+                      {(reportSettings.effective?.workbook_tabs || []).map((tab) => <option key={tab} value={tab} />)}
+                    </datalist>
 
                     <div className="space-y-3">
                       {formData.analysis_sheets.map((sheet, index) => (
@@ -718,11 +900,15 @@ const AdminTemplateConfigPage = () => {
                           <div className="col-span-2">
                             <input
                               type="text"
+                              list="template-workbook-tabs"
                               value={sheet.sheet_name}
                               onChange={(e) => handleAnalysisSheetChange(index, 'sheet_name', e.target.value)}
                               placeholder="Sheet Name"
                               className="w-full px-2 py-1 text-xs border border-gray-300 rounded"
                             />
+                            {getAvailabilityNotes(reportSettings.effective?.sheet_availability?.[sheet.sheet_name]).map((note) => (
+                              <span key={note} className="block mt-1 text-[10px] text-amber-700">{note}</span>
+                            ))}
                           </div>
                           <div className="col-span-3">
                             <input
@@ -733,7 +919,7 @@ const AdminTemplateConfigPage = () => {
                               className="w-full px-2 py-1 text-xs border border-gray-300 rounded"
                             />
                           </div>
-                          <div className="col-span-3">
+                          <div className="col-span-2">
                             <input
                               type="text"
                               value={sheet.amount_display || ''}
@@ -762,11 +948,30 @@ const AdminTemplateConfigPage = () => {
                               <span className="ml-1 text-[10px] text-gray-600">Visible</span>
                             </label>
                           </div>
-                          <div className="col-span-1 flex justify-end">
+                          <div className="col-span-2 flex justify-end items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleMoveAnalysisSheet(index, -1)}
+                              disabled={!canMoveAnalysisSheets || index === 0}
+                              aria-label={`Move ${sheet.sheet_name.trim() || 'sheet'} up`}
+                              className="p-1 text-gray-500 hover:text-gray-800 disabled:opacity-30"
+                            >
+                              <ArrowUp size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleMoveAnalysisSheet(index, 1)}
+                              disabled={!canMoveAnalysisSheets || index === formData.analysis_sheets.length - 1}
+                              aria-label={`Move ${sheet.sheet_name.trim() || 'sheet'} down`}
+                              className="p-1 text-gray-500 hover:text-gray-800 disabled:opacity-30"
+                            >
+                              <ArrowDown size={14} />
+                            </button>
                             <button
                               type="button"
                               onClick={() => handleRemoveAnalysisSheet(index)}
-                              className="text-red-500 hover:text-red-700"
+                              aria-label={`Remove ${sheet.sheet_name.trim() || 'sheet'}`}
+                              className="p-1 text-red-500 hover:text-red-700"
                             >
                               <Trash2 size={14} />
                             </button>
@@ -830,6 +1035,15 @@ const AdminTemplateConfigPage = () => {
         </div>
       )}
 
+      {importPreview && (
+        <ImportTemplatesModal
+          templates={importPreview}
+          importing={migrating}
+          onConfirm={handleConfirmImport}
+          onClose={() => setImportPreview(null)}
+        />
+      )}
+
       {/* Pricing Modal */}
       {showPricingModal && selectedTemplate && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
@@ -872,20 +1086,6 @@ const AdminTemplateConfigPage = () => {
                     className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
                   />
                 </div>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Discount Percentage (%)
-                </label>
-                <input
-                  type="number"
-                  value={pricingData.discount_percentage}
-                  onChange={(e) => setPricingData(prev => ({ ...prev, discount_percentage: parseInt(e.target.value) || 0 }))}
-                  min="0"
-                  max="100"
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
-                />
               </div>
 
               {/* Per-Sheet Pricing */}
@@ -990,29 +1190,14 @@ const AdminTemplateConfigPage = () => {
                       </span>
                     </div>
                   )}
-                  {(() => {
-                    const baseTotal = pricingData.base_price + 
-                      pricingData.sheet_pricing
+                  <div className="flex justify-between border-t border-gray-300 pt-2 mt-2">
+                    <span className="font-semibold text-gray-800">Total Price:</span>
+                    <span className="font-bold text-lg text-purple-700">
+                      ₹{pricingData.base_price + pricingData.sheet_pricing
                         .filter(s => s.is_included !== false && !s.is_optional)
-                        .reduce((sum, s) => sum + (s.price || 0), 0);
-                    const discountAmount = baseTotal * (pricingData.discount_percentage || 0) / 100;
-                    const effectivePrice = baseTotal - discountAmount;
-                    
-                    return (
-                      <>
-                        {pricingData.discount_percentage > 0 && (
-                          <div className="flex justify-between text-red-600">
-                            <span>- Discount ({pricingData.discount_percentage}%):</span>
-                            <span className="font-medium">-₹{discountAmount.toFixed(0)}</span>
-                          </div>
-                        )}
-                        <div className="flex justify-between border-t border-gray-300 pt-2 mt-2">
-                          <span className="font-semibold text-gray-800">Total Price:</span>
-                          <span className="font-bold text-lg text-purple-700">₹{effectivePrice.toFixed(0)}</span>
-                        </div>
-                      </>
-                    );
-                  })()}
+                        .reduce((sum, s) => sum + (s.price || 0), 0)}
+                    </span>
+                  </div>
                 </div>
               </div>
 

@@ -160,6 +160,7 @@ import FRCC6FormPage from "./pages/FRCC6FormPage";
 import FRCC7FormPage from "./pages/FRCC7FormPage";
 import FRTermLoanFormPage from "./pages/FRTermLoanFormPage";
 import FRTermLoanWithStockFormPage from "./pages/FRTermLoanWithStockFormPage";
+import FRStockFormPage from "./pages/FRStockFormPage";
 import EmailVerificationPage from "./pages/EmailVerificationPage";
 import ForceChangePasswordPage from "./pages/ForceChangePasswordPage";
 import FRTermLoanCCFormPage from "./pages/FRTermLoanCCFormPage";
@@ -1106,14 +1107,8 @@ function App() {
         />
         {/* Buy Credits removed - using pay-per-report model now */}
         <Route path="/buy-credits" element={<Navigate to="/dashboard" replace />} />
-        <Route
-          path="/payment-success"
-          element={
-            <ProtectedRoute>
-              <PaymentSuccessPage />
-            </ProtectedRoute>
-          }
-        />
+        {/* Public: Razorpay sends payers here after a payment link, and they may not have a Finvois login. */}
+        <Route path="/payment-success" element={<PaymentSuccessPage />} />
         <Route
           path="/payment-failure"
           element={
@@ -1287,6 +1282,14 @@ function App() {
           element={
             <ProtectedRoute>
               <FRTermLoanWithStockFormPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/form/stock-form"
+          element={
+            <ProtectedRoute>
+              <FRStockFormPage />
             </ProtectedRoute>
           }
         />

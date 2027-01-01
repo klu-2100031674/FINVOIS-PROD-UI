@@ -9,8 +9,15 @@ import { Button } from '../common';
 import { normalizeStage2Snapshot, preparePromptsDataForBackend } from '../../utils/draftPayload';
 import { savedDraftOwnsField, unlockFieldsPresentInSavedDraft } from '../../utils/mergeReportPrefill';
 import { normalizeCc6GiCells } from '../../utils/cc6GeneralInfo';
-import { MAPPED_FIELDS_CONFIG, SKIP_VALIDATION_SECTION_IDS, firstFilled, looksLikePhone, looksLikeSectorLabel, giCellsForTemplate } from './sectionSelectorShared';
-import { backgroundSectionTitle, normalizeConstitution, promoterRole } from '../../utils/promoterTitle';
+import { MAPPED_FIELDS_CONFIG, SKIP_VALIDATION_SECTION_IDS, firstFilled, looksLikePhone, looksLikeSectorLabel, giCellsForTemplate, isCc6Template } from './sectionSelectorShared';
+import {
+  backgroundSectionTitle,
+  isConstitutionLabel,
+  normalizeConstitution,
+  personNameLabel,
+  promoterRole,
+  shareRuleForConstitution,
+} from '../../utils/promoterTitle';
 
 function ProductPhotosField({ photos, onChange }) {
   const maxPhotos = 1;
@@ -340,6 +347,45 @@ const SectionSelectorBase = ({
   const stage2InitializedRef = useRef(false);
   const initAppliedRef = useRef(false);
 
+  // Sections that opt in (Theory pages) take the sharing ratio from the constitution:
+  // Sole Proprietorship = the proprietor owns 100%; Partnership / LLP must enter shares.
+  const promotersField = (SECTION_CONFIG || [])
+    .find((section) => section.id === 'promoter_details')
+    ?.fields?.find((field) => field.name === 'promoters');
+  const shareByConstitution = Boolean(promotersField?.shareByConstitution);
+  const firmConstitutionType = sectionData.firm_constitution?.organisation_type
+    || sectionData.firm_constitution?.constitution
+    || '';
+  const shareRule = shareRuleForConstitution(firmConstitutionType);
+  const autoShareRef = useRef(false);
+  const promoterCount = Array.isArray(sectionData.promoter_details?.promoters)
+    ? sectionData.promoter_details.promoters.length
+    : 0;
+
+  useEffect(() => {
+    if (!shareByConstitution) return;
+    setSectionData((prev) => {
+      const promoters = prev.promoter_details?.promoters;
+      if (!Array.isArray(promoters) || promoters.length === 0) return prev;
+      const first = promoters[0] && typeof promoters[0] === 'object' ? promoters[0] : {};
+      const withFirstShare = (share) => ({
+        ...prev,
+        promoter_details: { ...prev.promoter_details, promoters: [{ ...first, share_ratio: share }, ...promoters.slice(1)] },
+      });
+      if (shareRule === 'auto100') {
+        // Only the proprietor (first row) gets 100%; further rows are never set to 100%.
+        autoShareRef.current = true;
+        return first.share_ratio === '100%' ? prev : withFirstShare('100%');
+      }
+      if (autoShareRef.current) {
+        autoShareRef.current = false;
+        // The constitution changed away from Sole Proprietorship: drop the automatic 100%.
+        if (first.share_ratio === '100%') return withFirstShare('');
+      }
+      return prev;
+    });
+  }, [shareByConstitution, shareRule, promoterCount]);
+
   const fillTestData = () => {
     const testSelected = {};
     const testData = JSON.parse(JSON.stringify(sectionData)); // Deep clone to avoid mutation
@@ -641,7 +687,10 @@ const SectionSelectorBase = ({
     if (initialData.prompts_data) {
       const stage1Raw = initialData.prompts_data;
       const rawGi = stage1Raw['General Information'];
-      const stage1 = rawGi && typeof rawGi === 'object'
+      // Only CC6 keeps Contact / Sector / Nature in I7–I9. Every other template
+      // (Term Loans, vehicles, Theory) uses I7 = Status of Concern, I8 = person,
+      // I9 = mobile, which the CC6 layout check would wrongly rotate.
+      const stage1 = rawGi && typeof rawGi === 'object' && isCc6Template(templateId)
         ? { ...stage1Raw, 'General Information': normalizeCc6GiCells(rawGi) }
         : stage1Raw;
       const getS1 = (section, cell) => stage1[section]?.[cell] || stage1[section]?.[cell.toLowerCase()] || '';
@@ -720,6 +769,10 @@ const SectionSelectorBase = ({
         const key = giCells[field];
         return key ? getS1('General Information', key) : '';
       };
+      // A constitution (e.g. "Sole Proprietorship") is never a person's name.
+      const personName = (...candidates) => firstFilled(
+        ...candidates.map((value) => (isConstitutionLabel(value) ? '' : value))
+      );
 
       SECTION_CONFIG.forEach(section => {
         // Specific pre-filling logic based on section id
@@ -756,7 +809,7 @@ const SectionSelectorBase = ({
           const natureVal = looksLikePhone(natureCandidate) ? '' : natureCandidate;
           setMapped('firm_constitution', 'nature_of_business', natureVal);
 
-          const propName = firstFilled(
+          const propName = personName(
             giCell('person'),
             stage1.proprietorName,
             stage1.applicantName
@@ -782,7 +835,7 @@ const SectionSelectorBase = ({
           );
           setMapped('firm_constitution', 'residential_address', residential);
         } else if (section.id === 'promoter_details') {
-          const name = firstFilled(
+          const name = personName(
             giCell('person'),
             stage1.proprietorName,
             stage1.applicantName
@@ -1117,10 +1170,15 @@ const SectionSelectorBase = ({
           return `Please add ${field.label}.`;
         }
 
-        const hasIncompleteItem = value.some((item = {}) => {
+        const hasIncompleteItem = value.some((item = {}, itemIdx) => {
           const subFields = field.subFields || [];
           return subFields.some((subField) => {
             if (subField.readOnly) return false;
+            if (field.shareByConstitution && subField.name === 'share_ratio') {
+              // Required only for Partnership / LLP; Sole Proprietorship is fixed at 100%.
+              if (shareRule === 'auto100' && itemIdx === 0) return false;
+              return shareRule === 'required' && !isValuePresent(item.share_ratio);
+            }
             if (subField.required === false) return false;
             if (['experience', 'experiences', 'experience_details', 'pan_number', 'aadhar_number', 'aadhaar', 'supply', 'demand', 'procurement_strategy', 'description', 'details', 'area', 'land_value'].includes(subField.name)) {
               return false;
@@ -1233,6 +1291,10 @@ const SectionSelectorBase = ({
 
   const renderField = (field, sectionId) => {
     const currentSectionData = sectionData[sectionId] || {};
+    // Person-name label that follows the constitution (Proprietor / Partner / Director / Member Name).
+    const fieldLabel = field.labelByConstitution
+      ? (personNameLabel(currentSectionData.organisation_type || currentSectionData.constitution) || field.label)
+      : field.label;
 
     // A field is rendered read-only ("pre-filled") only when the prefill step
     // actually mapped a value into it from Stage 1 (tracked in hiddenFields).
@@ -1243,7 +1305,7 @@ const SectionSelectorBase = ({
        // Render as disabled input or text
        return (
         <div key={field.name} className="space-y-2">
-            <label className="block text-sm font-medium text-gray-700">{field.label}</label>
+            <label className="block text-sm font-medium text-gray-700">{fieldLabel}</label>
             {field.type === 'textarea' ? (
                 <textarea
                 readOnly
@@ -1456,10 +1518,15 @@ const SectionSelectorBase = ({
             {items.map((item, idx) => (
               <div key={idx} className="relative p-4 bg-gray-50 border border-gray-200 rounded-lg">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mr-8">
-                  {field.subFields.map(sub => (
+                  {field.subFields.map(sub => {
+                    const isShare = Boolean(field.shareByConstitution) && sub.name === 'share_ratio';
+                    // Sole Proprietorship: the proprietor's 100% is shown, not asked for.
+                    const autoShare = isShare && shareRule === 'auto100' && idx === 0;
+                    const shareRequired = isShare && shareRule === 'required';
+                    return (
                     <div key={sub.name} className={`space-y-1 ${sub.type === 'text_list' || sub.type === 'textarea' ? 'md:col-span-2' : ''}`}>
                       <label className="block text-xs font-medium text-gray-500 uppercase tracking-wide">
-                        {sub.label}
+                        {sub.label}{shareRequired && <span className="text-red-500"> *</span>}
                       </label>
                       {sub.type === 'select' ? (
                           <select
@@ -1493,10 +1560,21 @@ const SectionSelectorBase = ({
                           value={item[sub.name] || ''}
                           onChange={(e) => handleGroupListChange(sectionId, field.name, idx, sub.name, e.target.value)}
                         />
+                      ) : autoShare ? (
+                        <>
+                          <input
+                            type="text"
+                            readOnly
+                            aria-label="Sharing Ratio"
+                            className="w-full px-3 py-2 text-sm border border-gray-200 rounded-md bg-gray-100 text-gray-500 cursor-not-allowed"
+                            value="100%"
+                          />
+                          <p className="text-xs text-[#7e22ce]">Sole Proprietorship: the proprietor holds 100%.</p>
+                        </>
                       ) : (
                         <input
                           type="text"
-                          placeholder={sub.label}
+                          placeholder={isShare ? 'e.g. 50%' : sub.label}
                           readOnly={sub.readOnly}
                           className={`w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-purple-500 focus:border-purple-500 ${sub.readOnly ? 'bg-gray-100 text-gray-500 cursor-not-allowed' : ''}`}
                           value={item[sub.name] || ''}
@@ -1504,7 +1582,8 @@ const SectionSelectorBase = ({
                         />
                       )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
                 {!field.isFixed && (
                   <button
@@ -1665,7 +1744,7 @@ const SectionSelectorBase = ({
     return (
       <div key={field.name} className="space-y-2">
         <label className="block text-sm font-medium text-gray-700">
-          {field.label} {field.required && <span className="text-red-500">*</span>}
+          {fieldLabel} {field.required && <span className="text-red-500">*</span>}
         </label>
         {field.type === 'textarea' ? (
           <textarea

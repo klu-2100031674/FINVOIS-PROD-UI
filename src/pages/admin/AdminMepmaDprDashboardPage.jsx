@@ -7,6 +7,7 @@ const AdminMepmaDprDashboardPage = () => (
       showEmailConfig
       // showDelete // single + multi select/delete
       showGenerateReport
+      showRequestAge
     />
   </AdminLayout>
 );

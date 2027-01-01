@@ -1,3 +1,5 @@
+import { editableDraftForm } from './draftLifecycle.js';
+
 /** Section IDs from ReportSectionSelector SECTION_CONFIG — used to split Stage 1 vs Stage 2 draft data. */
 export const SECTION_SELECTOR_IDS = [
   'firm_constitution',
@@ -175,8 +177,14 @@ export function extractStage2FromDraft(data) {
 
 /** Merge partial stage1 updates without dropping asset / loan meta from an existing draft. */
 export function mergeStage1Preserving(existingStage1, partialUpdate) {
-  const base = stripStage2FromDraft(existingStage1 || {});
+  let base = stripStage2FromDraft(existingStage1 || {});
   const update = stripStage2FromDraft(partialUpdate || {});
+  // An older draft (the full submit payload) keeps its editable copy in rawFormData.
+  // When the update is plain form state, fold that copy in first so the stale
+  // rawFormData is not carried into the next save, where it would win on reopen.
+  if (base.rawFormData && typeof base.rawFormData === 'object' && update.rawFormData === undefined) {
+    base = editableDraftForm(base);
+  }
   const merged = { ...base, ...update };
   STAGE1_META_KEYS.forEach((key) => {
     if (update[key] === undefined && base[key] !== undefined) {

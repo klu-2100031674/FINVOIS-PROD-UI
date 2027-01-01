@@ -39,7 +39,7 @@ import {
 import { AdminLayout } from '../../components/layouts';
 import { useAuth, useQuickPhoneNumbers } from '../../hooks';
 import QuickPhoneSelect from '../../components/admin/QuickPhoneSelect';
-import api from '../../api/apiClient';
+import api, { apiErrorMessage } from '../../api/apiClient';
 import { companyAPI } from '../../api/endpoints';
 import toast from 'react-hot-toast';
 import { reportRequiresCaStamp } from '../../utils/frccFormUi';
@@ -53,6 +53,8 @@ import {
 import { getTemplateDisplayName } from '../../utils/templateSectorConfig';
 import { buildDedupedReportTypeOptions } from '../../utils/reportTypeOptions';
 import { needsCpAmount, isValidAmount } from '../../utils/cpDownloadPayment';
+import { formatRoleForDisplay } from '../../utils/roleDisplay';
+import { pdfErrorMessage, readPdfBlob } from '../../utils/pdfBlob';
 
 const getReportCompanyName = (report) => {
   if (report?.companyId?.companyName) return report.companyId.companyName;
@@ -73,6 +75,7 @@ const getReportNatureOfBusiness = (report) => {
     'TERM_LOAN_CC': 'i15',
     'TERM_LOAN_SERVICE_WITHOUT_STOCK': 'i15',
     'TERM_LOAN_MANUFACTURING_SERVICE_WITH_STOCK': 'i15',
+    'STOCK_FORM': 'i15',
     'TERM_LOAN_EV_VEHICLE': 'i15',
     'TERM_LOAN_OTHER_THAN_EV_VEHICLE': 'i15',
     'TERM_LOAN_JCB_VEHICLE': 'i15',
@@ -115,6 +118,7 @@ const isFrccReport = (templateId) => {
   return [
     'TERM_LOAN_CC',
     'TERM_LOAN_MANUFACTURING_SERVICE_WITH_STOCK',
+    'STOCK_FORM',
     'TERM_LOAN_SERVICE_WITHOUT_STOCK',
     'TERM_LOAN_EV_VEHICLE',
     'TERM_LOAN_OTHER_THAN_EV_VEHICLE',
@@ -436,10 +440,10 @@ const AdminReportsPage = () => {
     })();
   }, [expandedReport]);
 
-  const handleToggleSheet = (reportId, sheetName, templateId) => {
+  const handleToggleSheet = (reportId, sheetName) => {
     setSelectedReportSheets((prev) => ({
       ...prev,
-      [reportId]: toggleSheetInSelection(prev[reportId] || [], sheetName, templateId),
+      [reportId]: toggleSheetInSelection(prev[reportId] || [], sheetName),
     }));
   };
 
@@ -483,7 +487,7 @@ const AdminReportsPage = () => {
       }
     } catch (error) {
       console.error('Error updating report sheets:', error);
-      toast.error(error.response?.data?.error || 'An error occurred while updating report sheets');
+      toast.error(apiErrorMessage(error, 'An error occurred while updating report sheets'));
     } finally {
       setUpdatingSheetsId(null);
     }
@@ -686,13 +690,12 @@ const AdminReportsPage = () => {
         responseType: 'blob'
       });
 
-      // Create blob URL for iframe
-      const blob = new Blob([response.data], { type: 'application/pdf' });
+      const blob = await readPdfBlob(response);
       const url = URL.createObjectURL(blob);
       setPdfBlobUrl(url);
     } catch (error) {
       console.error('Error loading PDF:', error);
-      toast.error('Failed to load PDF preview');
+      toast.error(await pdfErrorMessage(error, 'Failed to load PDF preview'));
       setShowPdfViewer(false);
     } finally {
       setLoadingPdf(false);
@@ -946,7 +949,7 @@ const AdminReportsPage = () => {
         setSelectedReport(null);
         fetchReports();
       } else if (response.data?.partial_success) {
-        toast.warning('Excel uploaded but PDF regeneration failed. You may need to retry.');
+        toast.error('Excel uploaded but PDF regeneration failed. You may need to retry.');
         setShowUploadModal(false);
         fetchReports();
       } else {
@@ -954,7 +957,7 @@ const AdminReportsPage = () => {
       }
     } catch (error) {
       console.error('Upload error:', error);
-      toast.error(error.response?.data?.error || 'Failed to upload revised Excel');
+      toast.error(apiErrorMessage(error, 'Failed to upload revised Excel'));
     } finally {
       setUploadLoading(false);
     }
@@ -1486,7 +1489,7 @@ const AdminReportsPage = () => {
                             </div>
                           )}
 
-                          {report.pdf_file_url && (
+                          {(report.pdf_file_url || report.has_pdf_file) && (
                             <button
                               onClick={() => handleViewPdf(report)}
                               className="p-2 text-[#7e22ce] hover:bg-purple-50 rounded-lg transition-colors shrink-0"
@@ -1572,7 +1575,12 @@ const AdminReportsPage = () => {
                                 <p><span className="text-gray-500">Name:</span> {report.user_id?.name}</p>
                                 <p><span className="text-gray-500">Email:</span> {report.user_id?.email}</p>
                                 <p><span className="text-gray-500">Phone:</span> {report.user_id?.phone || 'N/A'}</p>
-                                <p><span className="text-gray-500">Role:</span> {report.user_id?.role}</p>
+                                <p><span className="text-gray-500">Role:</span> {report.user_id ? formatRoleForDisplay(report.user_id.role, report.user_id) : 'N/A'}</p>
+                                <p><span className="text-gray-500">Department Name:</span> {report.department_name || 'N/A'}</p>
+                                <p><span className="text-gray-500">Branch Name:</span> {report.branch_name || 'N/A'}</p>
+                                <p><span className="text-gray-500">Banker Mobile:</span> {report.banker_mobile || 'N/A'}</p>
+                                <p><span className="text-gray-500">Banker Mail ID:</span> {report.banker_mail_id || 'N/A'}</p>
+                                <p><span className="text-gray-500">CIBIL Score:</span> {report.cibil_score || 'N/A'}</p>
                                 {getReportCompanyName(report) && (
                                   <p><span className="text-gray-500">Company:</span> {getReportCompanyName(report)}</p>
                                 )}
@@ -1663,7 +1671,6 @@ const AdminReportsPage = () => {
                                 fullReportSheets: templateConfigs[report.templateId]?.full_report_sheets,
                                 requested: report.requested_sheets,
                                 selected: selectedReportSheets[report._id],
-                                templateId: report.templateId,
                               });
                               const hasSheetSection = sheetCatalog.length > 0 || report.analysis_options;
                               if (!hasSheetSection) return null;
@@ -1705,8 +1712,7 @@ const AdminReportsPage = () => {
                                           {sheetCatalog.map((sheet) => {
                                             const isSelected = isSheetInSelection(
                                               sheet,
-                                              activeSelection,
-                                              report.templateId
+                                              activeSelection
                                             );
                                             return (
                                               <label
@@ -1719,7 +1725,7 @@ const AdminReportsPage = () => {
                                                 <input
                                                   type="checkbox"
                                                   checked={isSelected}
-                                                  onChange={() => handleToggleSheet(report._id, sheet, report.templateId)}
+                                                  onChange={() => handleToggleSheet(report._id, sheet)}
                                                   className="w-3.5 h-3.5 text-purple-600 border-gray-300 rounded focus:ring-purple-500 cursor-pointer"
                                                 />
                                                 <span>{sheet}</span>
@@ -2163,7 +2169,7 @@ const AdminReportsPage = () => {
                         const response = await api.get(`/admin-reports/${selectedReport._id}/pdf`, {
                           responseType: 'blob'
                         });
-                        const blob = new Blob([response.data], { type: 'application/pdf' });
+                        const blob = await readPdfBlob(response);
                         const url = URL.createObjectURL(blob);
                         const link = document.createElement('a');
                         link.href = url;
@@ -2172,9 +2178,7 @@ const AdminReportsPage = () => {
                         URL.revokeObjectURL(url);
                         toast.success('PDF downloaded successfully');
                       } catch (error) {
-                        toast.error(
-                          typeof error === 'string' ? error : error?.message || 'Failed to download PDF'
-                        );
+                        toast.error(await pdfErrorMessage(error, 'Failed to download PDF'));
                       }
                     }}
                     className="flex items-center px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700"

@@ -10,6 +10,7 @@
  * `formData["Means of Finance"]["i13"]`.
  */
 
+import { STOCK_FORM_ASSET_SECTIONS, leadCategoryToStockForm } from './stockFormAssets.js';
 import { FRCC_REQUIRED_STAMP_DEFAULT } from './frccFormUi.js';
 import {
   isGoldLoanType,
@@ -222,8 +223,14 @@ function isTermLoanCcTemplate(templateKey) {
   return k.includes('term_loan_cc') || k.includes('term loan cc') || k === 'term_loan_cc';
 }
 
+function isStockFormTemplate(templateKey) {
+  const k = String(templateKey || '').toLowerCase().trim();
+  return k === 'stock_form' || k === 'stock form';
+}
+
 function isTermLoanWithStockTemplate(templateKey) {
   const k = String(templateKey || '').toLowerCase().trim();
+  if (isStockFormTemplate(templateKey)) return false;
   return (
     k.includes('with_stock') ||
     k.includes('with stock') ||
@@ -251,6 +258,9 @@ function getTermLoanAssetSections(tenureYears, templateKey) {
   const gt7 = tenureYears > 7;
   if (isTermLoanCcTemplate(templateKey)) {
     return gt7 ? TERM_LOAN_CC_ASSET_SECTIONS_GT7 : TERM_LOAN_CC_ASSET_SECTIONS;
+  }
+  if (isStockFormTemplate(templateKey)) {
+    return STOCK_FORM_ASSET_SECTIONS;
   }
   if (isTermLoanWithStockTemplate(templateKey)) {
     return gt7 ? TERM_LOAN_WITH_STOCK_ASSET_SECTIONS_GT7 : TERM_LOAN_WITH_STOCK_ASSET_SECTIONS;
@@ -305,7 +315,7 @@ function resolveFamily(templateKey) {
   if (/^frcc[1-7]$/.test(k) || /^format\s*cc[1-7]$/i.test(k) || /^cc[1-7]$/.test(k)) {
     return 'frcc';
   }
-  if (k.includes('term_loan') || k.includes('term loan')) {
+  if (k.includes('term_loan') || k.includes('term loan') || k === 'stock_form' || k === 'stock form') {
     return 'term_loan';
   }
   return null;
@@ -372,6 +382,7 @@ function mapAssetsToTermLoanSections(lead, labels, tenureYears = 0, templateKey 
   assets.forEach((asset) => {
     let category = String(asset.assetCategory || '').trim();
     if (!category) return;
+    if (isStockFormTemplate(templateKey)) category = leadCategoryToStockForm(category);
     if (!sectionMap[category]) {
       if (['Vehicles', 'Commercial Vehicles', 'Commercial Vehicle'].includes(category)) {
         const matchingKey = Object.keys(sectionMap).find((k) =>
@@ -588,7 +599,7 @@ function resolveFrccFixedMeansOfFinance(templateKey) {
     return { i11: 'Yes', i12: 'Yes' };
   }
   if (k === 'frcc6' || k === 'format cc6' || k === 'cc6') {
-    return { i11: 'Yes', i12: 'No', h17: 'Yes' };
+    return { i11: 'Yes', i12: 'No', i17: 'Yes' };
   }
   if (k === 'frcc7' || k === 'format cc7' || k === 'cc7') {
     return { i11: 'Yes', i12: 'Yes', i18: 'Yes' };
@@ -609,10 +620,7 @@ function resolveFrccGeneralInfoCells(templateKey) {
   ) {
     return { firm: 'i4', status: 'i5', authPerson: 'i6', address: 'i7', phone: 'i8', sector: 'i9', nature: 'i10' };
   }
-  if (k === 'frcc6' || k === 'format cc6' || k === 'cc6') {
-    return { firm: 'i3', status: 'i4', authPerson: 'i5', address: 'i6', phone: 'i9', sector: 'i7', nature: 'i8' };
-  }
-  // frcc2, frcc4, frcc5, frcc7
+  // frcc2, frcc4, frcc5, frcc6, frcc7
   return { firm: 'i3', status: 'i4', authPerson: 'i5', address: 'i6', phone: 'i7', sector: 'i8', nature: 'i9' };
 }
 
@@ -653,7 +661,7 @@ function applyCustomerChartMeans(data, lead, templateKey, labels) {
   } else if (k === 'frcc6' || k === 'format cc6' || k === 'cc6') {
     write('i11', hasLimit);
     write('i12', topup);
-    write('h17', newTermLoan);
+    write('i17', newTermLoan);
   } else if (k === 'frcc7' || k === 'format cc7' || k === 'cc7') {
     write('i11', hasLimit);
     write('i12', topup);

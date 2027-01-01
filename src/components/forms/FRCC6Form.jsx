@@ -1,4 +1,6 @@
 import React, { useState, useCallback, useEffect } from 'react';
+import { buildItemSchedule, loanAmountsForItemSchedule } from '../../utils/dprSampleFill';
+import { capSectionTenure, capTenureYears } from '../../utils/tenureLimits';
 import {
   DocumentTextIcon,
   CurrencyRupeeIcon,
@@ -71,7 +73,7 @@ const FRCC6Form = ({
 }) => {
   const buildEmptyState = () => ({
     'General Information': {},
-    'Means of Finance': { i11: 'Yes', i12: 'No', h17: 'Yes' },
+    'Means of Finance': { i11: 'Yes', i12: 'No', i17: 'Yes' },
     'Financial Years': {},
     'Financial Statements': {},
     'New Asset Schedule': Object.fromEntries(
@@ -100,8 +102,9 @@ const FRCC6Form = ({
     if (merged['General Information']) {
       merged['General Information'] = normalizeCc6GiCells(merged['General Information']);
     }
-    merged['Means of Finance'] = finishMeansOfFinance(merged['Means of Finance'], initialData, { i11: 'Yes', i12: 'No', h17: 'Yes' });
-    return merged;
+    merged['Means of Finance'] = finishMeansOfFinance(merged['Means of Finance'], initialData, { i11: 'Yes', i12: 'No', i17: 'Yes' });
+    // The CC6 workbook supports a term loan tenure of up to 7 years.
+    return capSectionTenure(merged, 'Term Loan Finance Details', 'i74');
   });
 
   const [currentStep, setCurrentStep] = useState(0);
@@ -119,11 +122,11 @@ const FRCC6Form = ({
       fields: [
         { id: 'i3', label: 'Name of Firm', type: 'text', required: true },
         { id: 'i4', label: 'Status of Concern', type: 'select', options: ['Soleproprietorship', 'Partnership', 'LLP', 'Company'], required: true },
-        { id: 'i5', label: 'Proprietor / Managing Partner / Managing Director', type: 'text', required: true },
+        { id: 'i5', label: 'Name of Authorised Person', type: 'text', required: true },
         { id: 'i6', label: 'Business Address', type: 'textarea', required: true },
-        { id: 'i7', label: 'Sector', type: 'select', options: ['Manufacturing sector', 'Service sector (with stock)', 'Trading sector'], required: true },
-        { id: 'i8', label: 'Nature of Business', type: 'text', required: true },
-        { id: 'i9', label: 'Contact No. of Authorised Person', type: 'text', required: true },
+        { id: 'i7', label: 'Contact of Authorised Person', type: 'text', required: true },
+        { id: 'i8', label: 'Sector', type: 'select', options: ['Manufacturing sector', 'Service sector (with stock)', 'Trading sector'], required: true },
+        { id: 'i9', label: 'Nature of Business', type: 'text', required: true },
       ]
     },
     {
@@ -133,11 +136,11 @@ const FRCC6Form = ({
       fields: [
         { id: 'i11', label: 'Do you have existing working capital limit?', type: 'select', options: ['Yes', 'No'], required: true, disabled: true },
         { id: 'i12', label: 'Are you going for Working Capital limit Top-up from present limit?', type: 'select', options: ['Yes', 'No'], required: true, disabled: true },
-        { id: 'i13', label: 'Working Capital Loan Requirement ', type: 'number', min: 0, required: true },
+        { id: 'i13', label: 'Working Capital Limit', type: 'number', min: 0, required: true },
         { id: 'h14', label: 'Working Capital Loan Interest %', type: 'number', min: 0, max: 100, step: 0.01, required: true },
         { id: 'h15', label: 'Processing Fees (%)', type: 'number', min: 0, step: 0.01, required: true },
         { id: 'h16', label: 'Working Capital (% on Turnover)', type: 'number', min: 15, max: 100, step: 0.01, required: true },
-        { id: 'h17', label: 'Are you going for Fresh Term Loan in Present Financial Year?', type: 'select', options: ['Yes', 'No'], required: true, disabled: true },
+        { id: 'i17', label: 'Are you going for Fresh Term Loan in Present Financial Year?', type: 'select', options: ['Yes', 'No'], required: true, disabled: true },
       ]
     },
     {
@@ -146,12 +149,12 @@ const FRCC6Form = ({
       icon: CreditCardIcon,
       fields: [
         { id: 'h73', label: 'Term Loan Rate of Interest (% per annum)', type: 'number', min: 0, step: 0.01, required: true },
-        { id: 'i74', label: 'Term Loan Tenure (Years)', type: 'number', min: 0, required: true },
-        { id: 'i75', label: 'Repayment Type', type: 'select', options: ['Fixed EMI', 'Fixed Principal'], required: true },
+        { id: 'i74', label: 'Term Loan Tenure (Years)', type: 'number', min: 0, max: 7, required: true },
+        { id: 'i75', label: 'EMI or Principal Amount shared Equally over loan Term period', type: 'select', options: ['Fixed EMI', 'Fixed Principal'], required: true },
         { id: 'i76', label: 'Moratorium Period, if any (Months)', type: 'number', min: 0, required: true },
         { id: 'h77', label: 'Processing Fees Rate (%)', type: 'number', min: 0, step: 0.01, required: true },
         { id: 'i78', label: 'Interest period', type: 'select', options: ['Monthly ', 'Quarterly', 'Half yearly'], required: true },
-        { id: 'i79', label: 'From Which Month First EMI (New Term Loan) Will Be Paid', type: 'month', required: true, note: 'Select month and year (displays as Apr-27)' },
+        { id: 'i79', label: 'Loan Start Month (Month immediately after sanction)', type: 'month', required: true, note: 'Select month and year (displays as Apr-27)' },
       ]
     },
     {
@@ -178,28 +181,29 @@ const FRCC6Form = ({
       title: 'Financial Statements',
       icon: ChartBarIcon,
       fields: [
-        { id: 'i32', label: 'Turnover ', type: 'number', min: 0, required: true },
+        { id: 'i32', label: 'Gross Turnover', type: 'number', min: 0, required: true },
         { id: 'i33', label: 'Opening Stock ', type: 'number', min: 0, required: true },
         { id: 'i34', label: 'Direct Material & Expenses ', type: 'number', min: 0, required: true },
         { id: 'i35', label: 'Closing Stock ', type: 'number', min: 0, required: true },
         { id: 'i36', label: 'Non Operating Income ', type: 'number', min: 0, required: true },
-        { id: 'i37', label: 'Electricity/Power Expense ', type: 'number', min: 0, required: true },
+        { id: 'i37', label: 'Electricity / Power Expenses', type: 'number', min: 0, required: true },
         { id: 'i38', label: 'Depreciation ', type: 'number', min: 0, required: true },
-        { id: 'i39', label: 'Rent/Lease Expenses ', type: 'number', min: 0, required: true },
+        { id: 'i39', label: 'Rent / Lease per month', type: 'number', min: 0, required: true },
         { id: 'i40', label: 'Salaries & Wages ', type: 'number', min: 0, required: true },
         { id: 'i41', label: 'Processing fees ', type: 'number', min: 0, required: true },
         { id: 'i42', label: 'Interest on CC / OD Loan ', type: 'number', min: 0, required: true },
         { id: 'i43', label: 'Interest on Other Loans ', type: 'number', min: 0, required: true },
         { id: 'i44', label: 'Net Profit Before Tax ', type: 'number', required: true },
-        { id: 'i46', label: 'Net Capital (Opening Capital + Net Profit - Drawings) ', type: 'number', min: 0, required: true },
-        { id: 'i47', label: 'Term Loans (Secured and Unsecured Loans Total) ', type: 'number', min: 0, required: true },
-        { id: 'i48', label: 'CC/OD Loan Outstanding', type: 'number', min: 0, required: true },
+        { id: 'i46', label: 'Net Capital (Opening Capital + Net Profit - Drawings / Remuneration)', type: 'number', min: 0, required: true },
+        { id: 'i47', label: 'Term Loans (Secured and Unsecured Loans)', type: 'number', min: 0, required: true },
+        { id: 'i48', label: 'Working Capital Loan Outstanding', type: 'number', min: 0, required: true },
         { id: 'i49', label: 'Other Current Liabilities ', type: 'number', min: 0, required: true },
         { id: 'i50', label: 'Net Total Fixed Assets ', type: 'number', min: 0, required: true },
-        { id: 'i53', label: 'Investments ', type: 'number', min: 0, required: true },
-        { id: 'i54', label: 'Debtors ', type: 'number', min: 0, required: true },
+        { id: 'i53', label: 'Non Current Assets', type: 'number', min: 0, required: true },
+        { id: 'i54', label: 'Debtors / Receivables', type: 'number', min: 0, required: true },
         { id: 'i55', label: 'Cash and Cash Equivalents ', type: 'number', min: 0, required: true },
         { id: 'i56', label: 'Other Current Assets if any ', type: 'number', min: 0, required: true },
+        { id: 'i57', label: 'Total Income Tax Paid', type: 'number', min: 0, required: true, note: 'For this audited year. Enter 0 if no tax was paid.' },
       ]
     },
     {
@@ -240,8 +244,8 @@ const FRCC6Form = ({
         if (merged['General Information']) {
           merged['General Information'] = normalizeCc6GiCells(merged['General Information']);
         }
-        merged['Means of Finance'] = finishMeansOfFinance(merged['Means of Finance'], initialData, { i11: 'Yes', i12: 'No', h17: 'Yes' });
-        return merged;
+        merged['Means of Finance'] = finishMeansOfFinance(merged['Means of Finance'], initialData, { i11: 'Yes', i12: 'No', i17: 'Yes' });
+        return capSectionTenure(merged, 'Term Loan Finance Details', 'i74');
       });
     }
   }, [initialData]);
@@ -257,7 +261,7 @@ const FRCC6Form = ({
       ...prev,
       [sectionTitle]: {
         ...prev[sectionTitle],
-        [fieldId]: value
+        [fieldId]: sectionTitle === 'Term Loan Finance Details' && fieldId === 'i74' ? capTenureYears(value) : value
       }
     }));
   }, []);
@@ -335,16 +339,19 @@ const FRCC6Form = ({
   }, []);
 
   const fillTestData = useCallback(() => {
+    const freshAssets = buildItemSchedule(newAssetMapping, { amountStart: 1001, loanPercent: 75 });
+    const grossAssets = buildItemSchedule(grossAssetMapping, { amountStart: 3001 });
+    setLoanAmounts(loanAmountsForItemSchedule(freshAssets.schedule, 75));
     setFormData({
       'General Information': {
         i3: 'Elite Manufacturing Corp', i4: 'Company', i5: 'Robert Wilson',
         bank_name: 'ICICI Bank', branch_name: 'Industrial Branch',
-        i6: 'Tech Park, Hyderabad - 500001', i7: 'Manufacturing sector',
-        i8: 'Manufacturing of Electronics', i9: '9876543210'
+        i6: 'Tech Park, Hyderabad - 500001', i7: '9876543210',
+        i8: 'Manufacturing sector', i9: 'Manufacturing of Electronics'
       },
       'Means of Finance': {
         i11: 'Yes', i12: 'No', i13: 25000000,
-        h14: 9.5, h15: 0.3, h16: 22, h17: 'Yes'
+        h14: 9.5, h15: 0.3, h16: 22, i17: 'Yes'
       },
       'Financial Years': {
         i19: '2024-25', i20: '2025-26', i21: '2026-27', i22: '2027-28',
@@ -357,17 +364,15 @@ const FRCC6Form = ({
         i40: 4000000, i41: 150000, i42: 2250000, i43: 1500000,
         i44: 9500000, i46: 22000000, i47: 38000000, i48: 6000000,
         i49: 8000000, i50: 20000000, i53: 1500000, i54: 5000000,
-        i55: 2000000, i56: 500000
+        i55: 2000000, i56: 500000, i57: 1500000
       },
-      'New Asset Schedule': Object.fromEntries(
-        Object.keys(newAssetMapping).map(k => [k, { items: [], total: 0, loanPct: 0 }])
-      ),
-      'Gross Assets Opening Balance': Object.fromEntries(
-        Object.keys(grossAssetMapping).map(k => [k, { items: [], total: 0 }])
-      ),
+      'New Asset Schedule': freshAssets.schedule,
+      ...freshAssets.mirrors,
+      'Gross Assets Opening Balance': grossAssets.schedule,
+      ...grossAssets.mirrors,
       'Term Loan Finance Details': {
         h73: 9.5, i74: 5, i75: 'Fixed Principal',
-        i76: 3, h77: 1.0, i78: 'Monthly', i79: '2027-04'
+        i76: 3, h77: 1.0, i78: 'Monthly ', i79: '2027-04'
       },
       'Prepared By': {
         i158: 'PARVEZ AND NARAYANA', i159: 'Chartered Accountants',
@@ -388,11 +393,18 @@ const FRCC6Form = ({
 
     // Flat sections -- copy all cell-ref keys, skip meta keys
     ['General Information', 'Means of Finance', 'Financial Years', 'Financial Statements', 'Term Loan Finance Details'].forEach(sectionTitle => {
-      const section = data[sectionTitle] || {};
+      const raw = data[sectionTitle] || {};
+      const section = sectionTitle === 'General Information' ? normalizeCc6GiCells(raw) : raw;
       Object.keys(section).forEach(key => {
         if (!skipKeys.has(key)) excelData[key] = section[key];
       });
     });
+
+    // Fresh Term Loan answer belongs in I17 (older drafts stored it in H17)
+    if (excelData['h17'] !== undefined) {
+      if (excelData['i17'] === undefined || excelData['i17'] === '') excelData['i17'] = excelData['h17'];
+      delete excelData['h17'];
+    }
 
     // i79: convert YYYY-MM -> 01-MM-YYYY so Excel interprets as a date
     if (excelData['i79'] && /^\d{4}-\d{2}$/.test(String(excelData['i79']))) {

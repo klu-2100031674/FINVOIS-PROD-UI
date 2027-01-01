@@ -138,45 +138,90 @@ export function alignCategoryRowSchedule(assetItems, activeSections, previousSec
   return changed ? next : assetItems;
 }
 
+function rowInSections(row, sections) {
+  return Object.values(sections || {}).some(
+    (section) => section && row >= section.start && row <= section.end,
+  );
+}
+
 /**
  * Same window move for schedules stored as dNNN/eNNN cells.
  * Returns the same object when nothing moved.
+ *
+ * The cells of every category live in one flat object, and the two tenure
+ * layouts overlap (Manufacturing: 136-246 vs 153-263). Every move therefore
+ * reads from the original schedule, never from rows an earlier category has
+ * just written, so one category's items can never be carried into another
+ * category's rows.
+ *
+ * Nothing moves when the filled rows already sit in the active layout (for
+ * example a saved draft reopened at its own tenure): some filled row is used
+ * only by the active layout and none is used only by the previous layout.
  */
 export function alignNamedCellSchedule(schedule, activeSections, previousSections) {
   if (!schedule || typeof schedule !== 'object' || Array.isArray(schedule)) return schedule;
   if (!activeSections || !previousSections) return schedule;
-  const next = { ...schedule };
+  const pairs = Object.entries(activeSections)
+    .map(([category, section]) => [section, previousSections[category]])
+    .filter(([section, prev]) => section && prev);
+  if (!pairs.some(([section, prev]) => prev.start !== section.start)) return schedule;
+
   const open = readOpenRows(schedule);
-  let changed = false;
-  Object.entries(activeSections).forEach(([category, section]) => {
-    const prev = previousSections[category];
-    if (!prev || prev.start === section.start) return;
-    let activeHas = false;
-    for (let row = section.start; row <= section.end; row += 1) {
-      if (cellFilled(next, row) || open.has(row)) {
-        activeHas = true;
-        break;
-      }
-    }
-    if (activeHas) return;
-    const offset = section.start - prev.start;
+  const filledRows = new Set(open);
+  Object.keys(schedule).forEach((key) => {
+    const match = /^[de](\d+)$/.exec(key);
+    if (match && cellFilled(schedule, Number(match[1]))) filledRows.add(Number(match[1]));
+  });
+  if (filledRows.size === 0) return schedule;
+  const rows = [...filledRows];
+  const onlyActive = rows.some((row) => rowInSections(row, activeSections) && !rowInSections(row, previousSections));
+  const onlyPrevious = rows.some((row) => rowInSections(row, previousSections) && !rowInSections(row, activeSections));
+  if (onlyActive && !onlyPrevious) return schedule;
+
+  const next = { ...schedule };
+  // Empty every previous-window cell first, then write each category's rows
+  // from the untouched original schedule.
+  pairs.forEach(([, prev]) => {
     for (let row = prev.start; row <= prev.end; row += 1) {
-      const dest = row + offset;
-      if (dest < section.start || dest > section.end) continue;
-      const filled = cellFilled(next, row) || open.has(row);
-      if (!filled) continue;
-      next[`d${dest}`] = next[`d${row}`] ?? '';
-      next[`e${dest}`] = next[`e${row}`] ?? '';
-      next[`d${row}`] = '';
-      next[`e${row}`] = '';
-      if (open.has(row)) {
-        open.delete(row);
-        open.add(dest);
-      }
-      changed = true;
+      if (`d${row}` in next) next[`d${row}`] = '';
+      if (`e${row}` in next) next[`e${row}`] = '';
+    }
+  });
+  const nextOpen = new Set([...open].filter((row) => !rowInSections(row, previousSections)));
+  let changed = false;
+  pairs.forEach(([section, prev]) => {
+    for (let index = 0; prev.start + index <= prev.end; index += 1) {
+      const from = prev.start + index;
+      const dest = section.start + index;
+      if (dest > section.end) break;
+      if (!(cellFilled(schedule, from) || open.has(from))) continue;
+      next[`d${dest}`] = schedule[`d${from}`] ?? '';
+      next[`e${dest}`] = schedule[`e${from}`] ?? '';
+      if (open.has(from)) nextOpen.add(dest);
+      if (dest !== from) changed = true;
     }
   });
   if (!changed) return schedule;
-  next._openRows = [...open].sort((a, b) => a - b);
+  next._openRows = [...nextOpen].sort((a, b) => a - b);
   return next;
+}
+
+/**
+ * Keep only the dNNN/eNNN cells of rows inside the active tenure window.
+ * Other keys (for example _openRows) are kept. Returns the same object when
+ * nothing is dropped.
+ */
+export function keepNamedCellsInActiveWindows(schedule, activeSections) {
+  if (!schedule || typeof schedule !== 'object' || Array.isArray(schedule) || !activeSections) return schedule;
+  let dropped = false;
+  const next = {};
+  Object.entries(schedule).forEach(([key, value]) => {
+    const match = /^[de](\d+)$/.exec(key);
+    if (match && !rowInSections(Number(match[1]), activeSections)) {
+      dropped = true;
+      return;
+    }
+    next[key] = value;
+  });
+  return dropped ? next : schedule;
 }

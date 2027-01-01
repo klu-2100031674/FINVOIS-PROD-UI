@@ -345,9 +345,11 @@ export const reportAPI = {
 // ============================================================================
 
 export const pricingAPI = {
-  // Get pricing for a specific template
-  getTemplatePricing: async (templateId) => {
-    const response = await apiClient.get(`/report-pricing/${templateId}`);
+  // Price and selectable sheets of a template; the tenure picks the workbook
+  getTemplatePricing: async (templateId, tenure = null) => {
+    const response = await apiClient.get(`/report-pricing/${templateId}`, {
+      params: tenure ? { tenure } : undefined,
+    });
     return response.data;
   },
 

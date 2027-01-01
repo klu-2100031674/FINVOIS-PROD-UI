@@ -33,7 +33,15 @@ export function isPayableAmountReady(source) {
   return amount > 0;
 }
 
+/** Razorpay links expire after 7 days; an expired link must not be copied or shared. */
+export function isPaymentLinkExpired(source) {
+  const payment = paymentOf(source);
+  const expiresAt = Date.parse(payment.payment_link_expires_at || '');
+  return Number.isFinite(expiresAt) && expiresAt <= Date.now();
+}
+
 export function shareablePaymentLink(source) {
+  if (isPaymentLinkExpired(source)) return '';
   const payment = paymentOf(source);
   return payment.payment_link_url || source?.payment_link_url || '';
 }
@@ -44,8 +52,22 @@ export function reportHasGeneratedPdf(source) {
   return Boolean(report?.pdf_file_url || report?.has_pdf_file);
 }
 
+function reportOf(source) {
+  return source?.reportId && typeof source.reportId === 'object' ? source.reportId : source;
+}
+
+/** The CA rejected this report: no payment of any kind is requested for it. */
+export function isReportRejected(source) {
+  return reportOf(source)?.validation_status === 'rejected';
+}
+
+/** Payment is requested only after CA approval (the server enforces the same rule). */
+export function isReportApprovedForPayment(source) {
+  return reportOf(source)?.validation_status === 'approved';
+}
+
 export function canCreateOrSharePaymentLink(source) {
-  return isPayableAmountReady(source) && reportHasGeneratedPdf(source);
+  return isPayableAmountReady(source) && reportHasGeneratedPdf(source) && isReportApprovedForPayment(source);
 }
 
 /** Paid, approved, and that file is saved. */

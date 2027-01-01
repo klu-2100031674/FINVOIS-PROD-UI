@@ -52,6 +52,8 @@ export function isPublicAnonymousApiPath(url) {
     // Public Scheme Finder (/schemes) eligibility check
     u.includes('/scheme-eligibility/') ||
     // Finvois Genie (public scheme list, details, banners, chat)
-    u.includes('/genie/')
+    u.includes('/genie/') ||
+    // Razorpay payment-link return: the payer may have no Finvois login
+    u.includes('/reports/payment-link-return')
   );
 }

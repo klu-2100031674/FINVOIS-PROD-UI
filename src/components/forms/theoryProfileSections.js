@@ -62,6 +62,22 @@ function withTheoryQuestions(section) {
     ));
     return cloned;
   }
+  if (section.id === 'firm_constitution') {
+    // Label follows the constitution: Proprietor / Partner / Director / Member Name.
+    const cloned = cloneSection(section);
+    cloned.fields = cloned.fields.map((field) => (
+      field.name === 'proprietor_name' ? { ...field, labelByConstitution: true } : field
+    ));
+    return cloned;
+  }
+  if (section.id === 'promoter_details') {
+    // Sharing ratio follows the constitution (Sole Proprietorship = 100%, Partnership / LLP asked).
+    const cloned = cloneSection(section);
+    cloned.fields = cloned.fields.map((field) => (
+      field.name === 'promoters' ? { ...field, shareByConstitution: true } : field
+    ));
+    return cloned;
+  }
   return section;
 }
 

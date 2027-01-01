@@ -19,7 +19,7 @@ export default function GenieLauncher() {
   const open = () => navigate('/genie');
 
   return (
-    <div className="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-3 sm:bottom-8 sm:right-8">
+    <div className="fixed bottom-5 left-5 z-40 flex flex-col items-start gap-3 sm:bottom-8 sm:left-8">
       {showBubble && !dismissed && (
         <div className="relative max-w-[16rem] rounded-2xl border border-purple-100 bg-white p-4 pr-8 shadow-xl">
           <button

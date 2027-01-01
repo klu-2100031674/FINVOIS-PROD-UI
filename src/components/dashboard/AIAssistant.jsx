@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -14,6 +14,10 @@ import {
     UserGroupIcon,
     TruckIcon,
 } from '@heroicons/react/24/outline';
+import useActiveTemplates from '../../hooks/useActiveTemplates';
+
+const ActiveTemplateContext = createContext(() => true);
+
 const STEPS = {
     GENERATION_MODE: 100,
     REPORT_TYPE: 0,
@@ -39,6 +43,7 @@ const AIAssistant = ({
     hideGenerateReportOption = false,
 }) => {
     const navigate = useNavigate();
+    const isTemplateActive = useActiveTemplates();
     const [currentStep, setCurrentStep] = useState(STEPS.REPORT_TYPE);
     const [selectedReportType, setSelectedReportType] = useState(null);
     const [history, setHistory] = useState([]);
@@ -180,6 +185,7 @@ const AIAssistant = ({
                     onClick={() => handleNext(STEPS.COMMERCIAL_VEHICLE_TYPE)}
                 />
                 <SelectionCard
+                    templateId="TERM_LOAN_JCB_VEHICLE"
                     icon={TruckIcon}
                     title="JCB Vehicle"
                     description="JCB and construction equipment vehicles"
@@ -191,6 +197,7 @@ const AIAssistant = ({
                     }
                 />
                 <SelectionCard
+                    templateId="TERM_LOAN_TRACTOR_VEHICLE"
                     icon={TruckIcon}
                     title="Tractor Vehicle"
                     description="Agricultural and commercial tractor vehicles"
@@ -202,6 +209,7 @@ const AIAssistant = ({
                     }
                 />
                 <SelectionCard
+                    templateId="TERM_LOAN_TIPPER_VEHICLE"
                     icon={TruckIcon}
                     title="Tipper Vehicle"
                     description="Tipper and heavy haulage vehicles"
@@ -213,6 +221,7 @@ const AIAssistant = ({
                     }
                 />
                 <SelectionCard
+                    templateId="TERM_LOAN_DRONE_VEHICLE"
                     icon={TruckIcon}
                     title="Drone Vehicle"
                     description="Agricultural and commercial drones"
@@ -224,6 +233,7 @@ const AIAssistant = ({
                     }
                 />
                 <SelectionCard
+                    templateId="GOLD_LOAN"
                     icon={CurrencyDollarIcon}
                     title="Gold Loan"
                     description="Gold loan CMA report"
@@ -240,6 +250,7 @@ const AIAssistant = ({
             </h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <SelectionCard
+                    templateId="TERM_LOAN_EV_VEHICLE"
                     icon={TruckIcon}
                     title="EV Vehicle"
                     description="Electric commercial vehicles"
@@ -251,6 +262,7 @@ const AIAssistant = ({
                     }
                 />
                 <SelectionCard
+                    templateId="TERM_LOAN_OTHER_THAN_EV_VEHICLE"
                     icon={TruckIcon}
                     title="Other Than EV Vehicle"
                     description="Non-electric commercial vehicles"
@@ -275,16 +287,25 @@ const AIAssistant = ({
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <SelectionCard
+                    templateId="TERM_LOAN_CC"
                     icon={CurrencyDollarIcon}
                     title="Term Loan and CC / Working Capital loan"
                     description="Both long-term and short-term funding"
                     onClick={() => onSelectTemplate('TERM_LOAN_CC', selectOptions)}
                 />
                 <SelectionCard
+                    templateId="TERM_LOAN_MANUFACTURING_SERVICE_WITH_STOCK"
                     icon={CurrencyDollarIcon}
                     title="Pure term loan"
                     description="Long-term funding for assets"
                     onClick={() => onSelectTemplate('TERM_LOAN_MANUFACTURING_SERVICE_WITH_STOCK', selectOptions)}
+                />
+                <SelectionCard
+                    templateId="STOCK_FORM"
+                    icon={CurrencyDollarIcon}
+                    title="Stock Form"
+                    description="Stock Form term loan report"
+                    onClick={() => onSelectTemplate('STOCK_FORM', selectOptions)}
                 />
             </div>
         </div>
@@ -314,6 +335,7 @@ const AIAssistant = ({
                     onClick={() => handleNext(STEPS.LOAN_TYPE_SERVICE_STOCK)}
                 />
                 <SelectionCard
+                    templateId="TERM_LOAN_SERVICE_WITHOUT_STOCK"
                     icon={BuildingOfficeIcon}
                     title="No"
                     description="Pure service based, no significant inventory holdings"
@@ -335,6 +357,7 @@ const AIAssistant = ({
             </h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <SelectionCard
+                    templateId="TERM_LOAN_CC"
                     icon={CurrencyDollarIcon}
                     title="Term Loan and CC / Working Capital loan"
                     description="Both long-term and short-term funding"
@@ -346,11 +369,24 @@ const AIAssistant = ({
                     }
                 />
                 <SelectionCard
+                    templateId="TERM_LOAN_MANUFACTURING_SERVICE_WITH_STOCK"
                     icon={CurrencyDollarIcon}
                     title="Pure term loan"
                     description="Long-term funding for assets"
                     onClick={() =>
                         onSelectTemplate('TERM_LOAN_MANUFACTURING_SERVICE_WITH_STOCK', {
+                            presetSector: 'service sector with stock',
+                            lockSector: false,
+                        })
+                    }
+                />
+                <SelectionCard
+                    templateId="STOCK_FORM"
+                    icon={CurrencyDollarIcon}
+                    title="Stock Form"
+                    description="Stock Form term loan report"
+                    onClick={() =>
+                        onSelectTemplate('STOCK_FORM', {
                             presetSector: 'service sector with stock',
                             lockSector: false,
                         })
@@ -431,12 +467,14 @@ const AIAssistant = ({
             <p className="text-gray-500 text-sm text-center mb-6">WC limit exists + New term loan = CC6/CC7 path</p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <SelectionCard
+                    templateId="frcc7"
                     icon={CurrencyDollarIcon}
                     title="Yes"
                     description="Top-up with new term loan"
                     onClick={() => onSelectTemplate('frcc7')}
                 />
                 <SelectionCard
+                    templateId="frcc6"
                     icon={DocumentTextIcon}
                     title="No"
                     description="No top-up, term loan only addition"
@@ -454,12 +492,14 @@ const AIAssistant = ({
             <p className="text-gray-500 text-sm text-center mb-6">WC limit exists + No new term loan = CC4/CC5 path</p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <SelectionCard
+                    templateId="frcc5"
                     icon={CurrencyDollarIcon}
                     title="Yes"
                     description="Top-up of existing WC limit"
                     onClick={() => onSelectTemplate('frcc5')}
                 />
                 <SelectionCard
+                    templateId="frcc4"
                     icon={DocumentTextIcon}
                     title="No"
                     description="No top-up of existing WC limit"
@@ -500,12 +540,14 @@ const AIAssistant = ({
             <p className="text-gray-500 text-sm text-center mb-6">Audited = Yes path</p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <SelectionCard
+                    templateId="frcc2"
                     icon={ClipboardDocumentCheckIcon}
                     title="Yes"
                     description="Provisional statements available"
                     onClick={() => onSelectTemplate('frcc2')}
                 />
                 <SelectionCard
+                    templateId="frcc3"
                     icon={DocumentTextIcon}
                     title="No"
                     description="Provisional statements not available"
@@ -523,12 +565,14 @@ const AIAssistant = ({
             <p className="text-gray-500 text-sm text-center mb-6">Audited = No path</p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <SelectionCard
+                    templateId="frcc3"
                     icon={ClipboardDocumentCheckIcon}
                     title="Yes"
                     description="Provisional statements available"
                     onClick={() => onSelectTemplate('frcc3')}
                 />
                 <SelectionCard
+                    templateId="frcc1"
                     icon={DocumentTextIcon}
                     title="No"
                     description="No provisional statements available"
@@ -567,6 +611,7 @@ const AIAssistant = ({
 
                 {/* Content */}
                 <div className="p-8 min-h-[400px] flex flex-col justify-center">
+                    <ActiveTemplateContext.Provider value={isTemplateActive}>
                     <AnimatePresence mode="wait" custom={direction}>
                         <motion.div
                             key={currentStep}
@@ -594,13 +639,20 @@ const AIAssistant = ({
                             {currentStep === STEPS.CMA_PROVISIONAL_AUDITED_NO && renderCMAProvisionalAuditedNo()}
                         </motion.div>
                     </AnimatePresence>
+                    </ActiveTemplateContext.Provider>
                 </div>
             </div>
         </div>
     );
 };
 
-const SelectionCard = ({ icon: Icon, title, description, onClick, badge, compact = false, disabled = false }) => (
+/** A card with a `templateId` is shown only while that template is active. */
+const SelectionCard = ({ templateId, ...props }) => {
+    const isTemplateActive = useContext(ActiveTemplateContext);
+    return templateId && !isTemplateActive(templateId) ? null : <Card {...props} />;
+};
+
+const Card = ({ icon: Icon, title, description, onClick, badge, compact = false, disabled = false }) => (
     <button
         type="button"
         onClick={disabled ? undefined : onClick}

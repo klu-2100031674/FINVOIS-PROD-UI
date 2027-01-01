@@ -1,5 +1,14 @@
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
+  TERM_LOAN_RATE_HINT,
+  TERM_LOAN_RATE_MAX,
+  TERM_LOAN_RATE_MIN,
+  isValidTermLoanRate,
+  termLoanRateError,
+} from '../../utils/termLoanRate';
+import { capSectionTenure } from '../../utils/tenureLimits';
+import { positiveTenure, buildCellSchedule, stampCatalogExpenses } from '../../utils/dprSampleFill';
+import {
   DocumentTextIcon,
   CurrencyRupeeIcon,
   CalendarIcon,
@@ -49,10 +58,10 @@ const INDIRECT_EXPENSES_DATA_DEFAULT = {
     { label: "Other Selling and Distribution Expenses", d: "d279", e: "e279" },
   ],
   "General Overheads": [
-    { label: "Insurance", d: "d280", e: "e280" },
+    { label: "Drone Insurance", d: "d280", e: "e280" },
   ],
   "Miscellaneous Expenses": [
-    { label: "Loss on sale of fixed assets", d: "d290", e: "e290" },
+    { label: "Loss on sale of Drones", d: "d290", e: "e290" },
     { label: "Miscellaneous expenses", d: "d295", e: "e295" },
   ],
 };
@@ -75,8 +84,8 @@ const buildNestedIndirectScheduleForTenure = (tenure) => {
 };
 
 const EXPENSE_INCREMENT_MAP = {
-  'Employee Related Expenses': 'h64',
-  'Administrative & Office Expenses': 'h65',
+  'Administrative & Office Expenses': 'h64',
+  'Employee Related Expenses': 'h65',
   'Selling and Distribution Expenses': 'h66',
   'General Overheads': 'h67',
   'Miscellaneous Expenses': 'h68'
@@ -93,7 +102,7 @@ const DRONE_SECTOR_LABEL = 'service sector without stock';
 
 const FRTermLoanDroneVehicleForm = ({
   onSubmit,
-  initialData = {},
+  initialData: initialDataProp = {},
   preferSavedValues = false,
   isEditMode = false,
   reportId = null,
@@ -105,6 +114,8 @@ const FRTermLoanDroneVehicleForm = ({
   onSaveDraft = null,
   savingDraft = false,
 }) => {
+  // Vehicle workbooks only support a tenure of up to 7 years: cap a larger saved or prefilled tenure.
+  const initialData = useMemo(() => capSectionTenure(initialDataProp, 'Term Loan Details', 'i46'), [initialDataProp]);
   const defaultFormData = {
     'General Information': {},
     'Expected Employment Generation': {},
@@ -138,10 +149,10 @@ const FRTermLoanDroneVehicleForm = ({
         'd279': 'Other Selling and Distribution Expenses', 'e279': 0,
       },
       'General Overheads': {
-        'd280': 'Insurance', 'e280': 0,
+        'd280': 'Drone Insurance', 'e280': 0,
       },
       'Miscellaneous Expenses': {
-        'd290': 'Loss on sale of fixed assets', 'e290': 0,
+        'd290': 'Loss on sale of Drones', 'e290': 0,
         'd295': 'Miscellaneous expenses', 'e295': 0,
       }
     },
@@ -408,7 +419,7 @@ const FRTermLoanDroneVehicleForm = ({
       const dscrValue = formData['Indirect Expenses Increment']?.['i56'];
       const dscrValid = dscrValue !== undefined && dscrValue !== '' && dscrValue !== null;
 
-      return termValid && dscrValid;
+      return termValid && dscrValid && isValidTermLoanRate(formData[dataKey]?.['h44']);
     }
 
     if (required.length === 0) return true; // No required fields for this section
@@ -814,30 +825,9 @@ const FRTermLoanDroneVehicleForm = ({
   }, [CURRENT_ASSET_SECTIONS]);
 
   const fillTestData = useCallback(() => {
-    const testTenure = 5;
-    const assetSections = getAssetSections(testTenure);
-
-    const scheduleForAssets = {
-        'd185': 'Agri Drone', 'e185': 12.0,
-    };
-
-    const loanPct = {};
-    const loanAmt = {};
-    Object.entries(assetSections).forEach(([category, { start, end }]) => {
-      let total = 0;
-      for (let i = start; i <= end; i++) {
-        total += parseFloat(scheduleForAssets[`e${i}`]) || 0;
-      }
-      if (total > 0) {
-        loanPct[category] = 60;
-        loanAmt[category] = ((total * 60) / 100).toFixed(2);
-      } else {
-        loanPct[category] = 0;
-        loanAmt[category] = '';
-      }
-    });
-
-    setLiveTenure(testTenure);
+    const tenure = positiveTenure(liveTenure);
+    const assetSections = getAssetSections(tenure);
+    const { schedule: scheduleForAssets, loanPct, loanAmt } = buildCellSchedule(assetSections, { amountStart: 1.01, loanPercent: 60 });
     setLoanPercentages(loanPct);
     setLoanAmounts(loanAmt);
     setAssetValidationErrors({});
@@ -887,7 +877,7 @@ const FRTermLoanDroneVehicleForm = ({
       'Term Loan Details': {
         'h44': 2.0,
         'i45': 'Monthly',
-        'i46': testTenure,
+        'i46': tenure == null ? '' : tenure,
         'i47': 'Fixed EMI',
         'i48': 6,
         'h49': 2.0,
@@ -906,25 +896,7 @@ const FRTermLoanDroneVehicleForm = ({
       },
       'Cost of Project': {},
       'Schedule for Assets': scheduleForAssets,
-      'Schedule for Indirect Expenses': {
-        'Administrative & Office Expenses': {
-          'd239': 'Office rent', 'e239': 5000,
-          'd244': 'Repairs and maintenance', 'e244': 800,
-        },
-        'Employee Related Expenses': {},
-        'Selling and Distribution Expenses': {
-          'd269': 'Sales promotion expenses', 'e269': 1500,
-          'd271': 'Dealer commission', 'e271': 3000,
-          'd279': 'Other Selling and Distribution Expenses', 'e279': 1000,
-        },
-        'General Overheads': {
-          'd280': 'Insurance', 'e280': 5000,
-        },
-        'Miscellaneous Expenses': {
-          'd290': 'Loss on sale of fixed assets', 'e290': 0,
-          'd295': 'Miscellaneous expenses', 'e295': 5000,
-        }
-      },
+      'Schedule for Indirect Expenses': stampCatalogExpenses(getIndirectExpensesData(tenure)),
       'Vehicle Expense': {
         'e299': 300,
         'e300': 450,
@@ -935,7 +907,7 @@ const FRTermLoanDroneVehicleForm = ({
         'e305': 4
       }
     });
-  }, [presetSector, lockSector]);
+  }, [presetSector, lockSector, liveTenure]);
 
   const renderGeneralInformation = () => (
     <div className="space-y-6">
@@ -1275,13 +1247,16 @@ const FRTermLoanDroneVehicleForm = ({
           <input
             type="number" onWheel={(e) => e.target.blur()}
             step="0.01"
-            min="1"
-            max="3"
+            min={TERM_LOAN_RATE_MIN}
+            max={TERM_LOAN_RATE_MAX}
             value={(formData['Term Loan Details'] && formData['Term Loan Details']['h44']) || ''}
             onChange={(e) => handleFieldChange('Term Loan Details', 'h44', e.target.value)}
             className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent transition-all duration-300 bg-white"
-            placeholder="Enter rate (1-3%)"
+            placeholder={TERM_LOAN_RATE_HINT}
           />
+          {termLoanRateError(formData['Term Loan Details']?.['h44']) && (
+            <p className="text-xs text-red-500 mt-1">{termLoanRateError(formData['Term Loan Details']?.['h44'])}</p>
+          )}
         </div>
         <div className="space-y-1.5">
           <label className="block text-xs font-semibold text-gray-800">
@@ -1473,7 +1448,7 @@ const FRTermLoanDroneVehicleForm = ({
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="space-y-1.5">
           <label className="block text-xs font-semibold text-gray-800">
-            Employee Related Expenses (percentage)
+            Administrative & Office Expenses (percentage)
           </label>
           <input
             type="number" onWheel={(e) => e.target.blur()}
@@ -1485,7 +1460,7 @@ const FRTermLoanDroneVehicleForm = ({
         </div>
         <div className="space-y-1.5">
           <label className="block text-xs font-semibold text-gray-800">
-            Administrative & Office Expenses
+            Employee Related Expenses (percentage)
           </label>
           <input
             type="number" onWheel={(e) => e.target.blur()}
@@ -2269,6 +2244,9 @@ const FRTermLoanDroneVehicleForm = ({
         setExpenseValidationErrors({});
       }
     }
+
+    // The term step may be left incomplete, but not with a rate outside the accepted range.
+    if (currentSection.key === 'term' && termLoanRateError(formData['Term Loan Details']?.['h44'])) return;
 
     const skipCanProceedGate = currentSection.key === 'general' || currentSection.key === 'term';
     if ((skipCanProceedGate || canProceed) && currentStep < sections.length - 1) {

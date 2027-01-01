@@ -40,7 +40,9 @@ import AdminDprStaffActions from '@/components/govtForms/AdminDprStaffActions';
 import DprLeadReportActions from '@/components/govtForms/DprLeadReportActions';
 import { staffHandlerName, workflowFromLead } from '@/utils/dprWorkflowStatus';
 import { displayMsmeLoanType } from '@/utils/msmeLoanTypeDisplay';
+import { formatRequestAge, requestAgeRowClass } from '@/utils/adminRequestAge';
 import { reportTemplatesForLoanType } from '@/utils/partnerLeadLoanTypes';
+import useActiveTemplates from '@/hooks/useActiveTemplates';
 import {
   deleteMsmeDprLead,
   fetchMsmeDprLeads,
@@ -166,7 +168,7 @@ function ServiceAvailedToggle({ checked, disabled, onChange }) {
   );
 }
 
-function ApplicantDetailPanel({ submission }) {
+function ApplicantDetailPanel({ submission, showContactFirst = false }) {
   const docs = Array.isArray(submission?.documents) ? submission.documents : [];
   const hasDescription = Boolean(submission?.description);
   const hasEnterprise = Boolean(submission?.enterpriseType);
@@ -185,6 +187,16 @@ function ApplicantDetailPanel({ submission }) {
 
   return (
     <div className="px-4 py-4 bg-gray-50 border-t text-sm text-gray-600 space-y-3.5">
+      {showContactFirst && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <p>
+            <span className="font-medium text-gray-700">Gender:</span> {submission.gender || '—'}
+          </p>
+          <p>
+            <span className="font-medium text-gray-700">Mobile Number:</span> {submission.mobileNumber || '—'}
+          </p>
+        </div>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl border border-orange-200 bg-orange-50/70">
         <div>
           <span className="text-[10px] font-bold uppercase tracking-wider text-orange-700 block mb-1">
@@ -417,6 +429,7 @@ const TEMPLATES_LIST = [
   { id: 'TERM_LOAN_SERVICE_WITHOUT_STOCK', name: 'Term Loan Form' },
   { id: 'TERM_LOAN_CC', name: 'Term Loan Cash Credit Form' },
   { id: 'TERM_LOAN_MANUFACTURING_SERVICE_WITH_STOCK', name: 'Term Loan With Stock Form' },
+  { id: 'STOCK_FORM', name: 'Stock Form' },
   { id: 'TERM_LOAN_EV_VEHICLE', name: 'EV Commercial Vehicle' },
   { id: 'TERM_LOAN_OTHER_THAN_EV_VEHICLE', name: 'Other Than EV Commercial Vehicle' },
   { id: 'TERM_LOAN_JCB_VEHICLE', name: 'JCB Vehicle' },
@@ -430,9 +443,10 @@ const TEMPLATES_LIST = [
  * Inline template-selector + "Generate" button rendered per lead row.
  * Visible only when `showGenerateReport` is true.
  */
-function GenerateReportCell({ leadId, departmentRequestId, navigate, loanType }) {
-  const templates = reportTemplatesForLoanType(TEMPLATES_LIST, loanType);
-  const [selected, setSelected] = useState(templates[0]?.id || 'frcc1');
+function GenerateReportCell({ leadId, departmentRequestId, navigate, loanType, isTemplateActive }) {
+  const templates = reportTemplatesForLoanType(TEMPLATES_LIST, loanType).filter((t) => isTemplateActive(t.id));
+  const [choice, setSelected] = useState('');
+  const selected = templates.some((t) => t.id === choice) ? choice : templates[0]?.id || '';
   return (
     <div className="flex items-center gap-1.5">
       <select
@@ -448,6 +462,7 @@ function GenerateReportCell({ leadId, departmentRequestId, navigate, loanType })
       </select>
       <button
         type="button"
+        disabled={!selected}
         onClick={(e) => {
           e.stopPropagation();
           const params = new URLSearchParams({ templateId: selected, msmeLeadId: leadId });
@@ -472,11 +487,14 @@ const MsmeDprDashboard = ({
   showEmailConfig = false,
   showDelete = false,
   showGenerateReport = false,
+  showRequestAge = false,
 }) => {
+  const [ageNow] = useState(() => Date.now());
   const showServiceAvailed = false;
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
   const navigate = useNavigate();
+  const isTemplateActive = useActiveTemplates();
   const initialFilters = useMemo(() => getInitialFilters(showServiceAvailed), [showServiceAvailed]);
 
   const [loading, setLoading] = useState(true);
@@ -802,7 +820,7 @@ const MsmeDprDashboard = ({
 
   // Columns: expand, [checkbox], Date, Name, Gender, Mobile, Loan Type, DPR Status, Staff, Report (+ optional Generate / Delete)
   const tableColSpan =
-    (showDelete ? 11 : 9) + (showGenerateReport ? 1 : 0);
+    (showDelete ? 11 : 9) + (showGenerateReport ? 1 : 0) + (showRequestAge ? 1 : 0);
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-[1400px] mx-auto">
@@ -1153,6 +1171,7 @@ const MsmeDprDashboard = ({
                       </th>
                     )}
                     <th className="px-3 py-3">Date</th>
+                    {showRequestAge && <th className="px-3 py-3">Time</th>}
                     <th className="px-3 py-3">Name of Applicant</th>
                     <th className="px-3 py-3">Gender</th>
                     <th className="px-3 py-3">Mobile Number</th>
@@ -1169,7 +1188,7 @@ const MsmeDprDashboard = ({
                     const expanded = expandedId === s._id;
                     return (
                       <Fragment key={s._id}>
-                        <tr className="hover:bg-gray-50/50">
+                        <tr className={`${showRequestAge ? requestAgeRowClass(s.createdAt, ageNow) : ''} hover:bg-gray-50/50`}>
                           <td className="px-3 py-3">
                             <button
                               type="button"
@@ -1204,6 +1223,11 @@ const MsmeDprDashboard = ({
                               })
                               : '—'}
                           </td>
+                          {showRequestAge && (
+                            <td className="px-3 py-3 text-gray-600 whitespace-nowrap">
+                              {formatRequestAge(s.createdAt, ageNow)}
+                            </td>
+                          )}
                           <td className="px-3 py-3 font-medium text-gray-900">
                             {s.applicantName}
                           </td>
@@ -1233,7 +1257,7 @@ const MsmeDprDashboard = ({
                           </td>
                           {showGenerateReport && (
                             <td className="px-3 py-3">
-                              <GenerateReportCell leadId={s._id} departmentRequestId={s.departmentRequestId} loanType={s.loanType} navigate={navigate} />
+                              <GenerateReportCell leadId={s._id} departmentRequestId={s.departmentRequestId} loanType={s.loanType} navigate={navigate} isTemplateActive={isTemplateActive} />
                             </td>
                           )}
                           {showDelete && (
@@ -1254,7 +1278,7 @@ const MsmeDprDashboard = ({
                         {expanded && (
                           <tr>
                             <td colSpan={tableColSpan} className="p-0">
-                              <ApplicantDetailPanel submission={s} />
+                              <ApplicantDetailPanel submission={s} showContactFirst={showRequestAge} />
                             </td>
                           </tr>
                         )}
@@ -1270,7 +1294,7 @@ const MsmeDprDashboard = ({
             {submissions.map((s) => {
               const expanded = expandedId === s._id;
               return (
-                <div key={s._id} className="bg-white border rounded-xl overflow-hidden shadow-sm">
+                <div key={s._id} className={`${showRequestAge ? requestAgeRowClass(s.createdAt, ageNow) : 'bg-white'} border rounded-xl overflow-hidden shadow-sm`}>
                   <div className="flex items-start gap-2 p-4">
                     {showDelete && (
                       <input
@@ -1305,6 +1329,9 @@ const MsmeDprDashboard = ({
                         </span>
                         <h3 className="font-semibold text-gray-900 truncate">{s.applicantName}</h3>
                       </div>
+                      {showRequestAge && (
+                        <p className="text-xs text-gray-500 mb-1">Time: {formatRequestAge(s.createdAt, ageNow)}</p>
+                      )}
                       <p className="text-sm text-gray-500">{s.mobileNumber}</p>
                       <p className="text-xs text-gray-400 mt-1">
                         {s.natureOfBusiness}
@@ -1318,6 +1345,16 @@ const MsmeDprDashboard = ({
                   {expanded && (
                     <div className="border-t">
                       <div className="px-4 py-3 space-y-2 text-sm text-gray-600">
+                        {showRequestAge && (
+                          <>
+                            <p>
+                              <span className="font-medium text-gray-700">Gender:</span> {s.gender || '—'}
+                            </p>
+                            <p>
+                              <span className="font-medium text-gray-700">Mobile Number:</span> {s.mobileNumber || '—'}
+                            </p>
+                          </>
+                        )}
                         <p>
                           <span className="font-medium text-orange-700">Loan Type:</span>{' '}
                           <span className="font-semibold text-gray-900">{displayMsmeLoanType(s.loanType)}</span>
@@ -1326,9 +1363,11 @@ const MsmeDprDashboard = ({
                           <span className="font-medium text-orange-700">Sector:</span>{' '}
                           <span className="font-semibold text-gray-900">{s.sector || '—'}</span>
                         </p>
-                        <p>
-                          <span className="font-medium text-gray-700">Gender:</span> {s.gender}
-                        </p>
+                        {!showRequestAge && (
+                          <p>
+                            <span className="font-medium text-gray-700">Gender:</span> {s.gender}
+                          </p>
+                        )}
                         <p>
                           <span className="font-medium text-gray-700">Scheme:</span>{' '}
                           {displayScheme(s.schemeAppliedUnder)}
@@ -1372,7 +1411,7 @@ const MsmeDprDashboard = ({
                         {showGenerateReport && (
                           <div className="pt-2 border-t mt-2">
                             <p className="font-medium text-gray-700 mb-2 text-xs uppercase tracking-wide">Generate Report</p>
-                            <GenerateReportCell leadId={s._id} departmentRequestId={s.departmentRequestId} loanType={s.loanType} navigate={navigate} />
+                            <GenerateReportCell leadId={s._id} departmentRequestId={s.departmentRequestId} loanType={s.loanType} navigate={navigate} isTemplateActive={isTemplateActive} />
                           </div>
                         )}
                         {showDelete && (

@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useEffect } from 'react';
+import { buildItemSchedule } from '../../utils/dprSampleFill';
 import {
   DocumentTextIcon,
   CurrencyRupeeIcon,
@@ -277,6 +278,7 @@ const FRCC4Form = ({
   }, []);
 
   const fillTestData = useCallback(() => {
+    const sampleAssets = buildItemSchedule(fixedAssetsMapping, { amountStart: 1001 });
     setFormData({
       'General Information': {
         i3: 'ACME Industries LLP',
@@ -301,19 +303,8 @@ const FRCC4Form = ({
         i40: 1800000, i41: 2800000, i44: 80000,  i45: 175000,
         i46: 900000,  i47: 120000
       },
-      'Fixed Assets Schedule': {
-        'Plant and Machinery':                         { items: [{ description: 'CNC Machine', amount: 2000000 }], total: 2000000 },
-        'Service Equipment':                           { items: [], total: 0 },
-        'Shed, Construction and Civil works':          { items: [{ description: 'Factory Building', amount: 5000000 }], total: 5000000 },
-        'Land':                                        { items: [], total: 0 },
-        'Electrical and Plumbing Items':               { items: [], total: 0 },
-        'Electronic Items':                            { items: [], total: 0 },
-        'Furniture and Fittings':                      { items: [{ description: 'Office Furniture', amount: 150000 }], total: 150000 },
-        'Vehicles':                                    { items: [], total: 0 },
-        'Live stock':                                  { items: [], total: 0 },
-        'Other Assets (Including Amortisable Assets)': { items: [], total: 0 },
-        'Other Assets (Nil Depreciation)':             { items: [], total: 0 }
-      },
+      'Fixed Assets Schedule': sampleAssets.schedule,
+      ...sampleAssets.mirrors,
       'Prepared By': {
         bank_name: 'SBI', branch_name: 'Main Branch',
         j100: 'PARVEZ AND NARAYANA', j101: 'Chartered Accountants',

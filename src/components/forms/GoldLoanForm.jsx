@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { buildItemSchedule } from '../../utils/dprSampleFill';
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -292,6 +293,7 @@ const GoldLoanForm = ({
 
   // Fill test data function
   const fillTestData = useCallback(() => {
+    const sampleAssets = buildItemSchedule(fixedAssetsMapping, { amountStart: 1001 });
     setFormData({
       "General Information": {
         "i4": "MEDICAID LABS LLP",
@@ -325,25 +327,8 @@ const GoldLoanForm = ({
         "i29": 7,
         "i30": 7
       },
-      "Fixed Assets Schedule": {
-        "Plant and Machinery": {
-          items: [
-            { description: "Machinery", amount: 500000 },
-            { description: "Drilling Machine", amount: 120000 }
-          ],
-          total: 620000
-        },
-        "Service Equipment":                           { items: [], total: 0 },
-        "Shed, Construction and Civil works":          { items: [], total: 0 },
-        "Land":                                        { items: [], total: 0 },
-        "Electrical and Plumbing Items":               { items: [], total: 0 },
-        "Electronic Items":                            { items: [], total: 0 },
-        "Furniture and Fittings":                      { items: [], total: 0 },
-        "Vehicles":                                    { items: [], total: 0 },
-        "Live stock":                                  { items: [], total: 0 },
-        "Other Assets (Including Amortisable Assets)": { items: [], total: 0 },
-        "Other Assets (Nil Depreciation)":             { items: [], total: 0 }
-      },
+      "Fixed Assets Schedule": sampleAssets.schedule,
+      ...sampleAssets.mirrors,
       "Prepared By": {
         "bank_name": "SBI",
         "branch_name": "Main Branch",

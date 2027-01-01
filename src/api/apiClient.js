@@ -12,11 +12,13 @@ import { isPublicAppPath } from '../utils/publicAppPaths';
 // Default `/api` matches Vite proxy (vite.config.js) — same as api.js. Override with VITE_API_BASE_URL for direct backend URL.
 const API_BASE_URL = getApiBaseUrl();
 const API_TIMEOUT = parseInt(import.meta.env.VITE_API_TIMEOUT || '30000', 10);
-/** Excel/COM + PDF + optional AI can run for minutes; override with VITE_REPORT_API_TIMEOUT (ms) */
+/** Excel/COM + PDF + optional AI can run for minutes; same limit as the API server (HTTP_SERVER_TIMEOUT_MS). Override with VITE_REPORT_API_TIMEOUT (ms) */
 export const REPORT_HEAVY_TIMEOUT = parseInt(
-  import.meta.env.VITE_REPORT_API_TIMEOUT || '300000',
+  import.meta.env.VITE_REPORT_API_TIMEOUT || '600000',
   10
 );
+const REQUEST_TIMEOUT_MESSAGE =
+  'The request timed out. The server may still be processing — try again in a moment.';
 const TOKEN_KEY = import.meta.env.VITE_TOKEN_STORAGE_KEY || 'ca_auth_token';
 
 // Create axios instance
@@ -135,9 +137,7 @@ apiClient.interceptors.response.use(
       return Promise.reject(message);
     } else if (error.request) {
       if (error.code === 'ECONNABORTED') {
-        return Promise.reject(
-          'The request timed out. The server may still be processing — try again in a moment.',
-        );
+        return Promise.reject(REQUEST_TIMEOUT_MESSAGE);
       }
       return Promise.reject(
         'Unable to reach the server. Check that the API is running and your connection, then try again.',
@@ -158,6 +158,14 @@ export function apiErrorMessage(err, fallback = 'Request failed') {
     fallback
   );
 }
+
+/** The browser or a gateway stopped waiting; the server normally still finishes the work. */
+export const isRequestTimeout = (err) =>
+  err === REQUEST_TIMEOUT_MESSAGE || /^Request failed \(504\b/.test(String(err));
+
+/** Shown instead of an error so the user does not pay for the same report twice. */
+export const REPORT_STILL_RUNNING_MESSAGE =
+  'This report is taking longer than usual and is still being prepared. It will appear in My Reports, so please do not generate it again.';
 
 export default apiClient;
 

@@ -31,6 +31,7 @@ import FRCC6Form from '../components/forms/FRCC6Form';
 import FRCC7Form from '../components/forms/FRCC7Form';
 import FRTermLoanForm from '../components/forms/FRTermLoanForm';
 import FRTermLoanWithStockForm from '../components/forms/FRTermLoanWithStockForm';
+import FRStockForm from '../components/forms/FRStockForm';
 import FRTermLoanCCForm from '../components/forms/FRTermLoanCCForm';
 import FRTermLoanEVVehicleForm from '../components/forms/FRTermLoanEVVehicleForm';
 import FRTermLoanOtherThanEVVehicleForm from '../components/forms/FRTermLoanOtherThanEVVehicleForm';
@@ -65,7 +66,7 @@ import {
 } from '../utils/draftPayload';
 import { editableDraftForm, searchWithDraftId } from '../utils/draftLifecycle';
 import { useGeneratePageDraft } from '../hooks/useGeneratePageDraft';
-import { resolveTemplateSector } from '../utils/templateSectorConfig';
+import { isTermLoanTemplateId, resolveTemplateSector } from '../utils/templateSectorConfig';
 import { fetchMsmeDprLeadById } from '../api/msmeDprLeadsAPI';
 import { fetchMepmaDprLeadById } from '../api/mepmaDprLeadsAPI';
 import { fetchDprRequestLeadById } from '../api/dprRequestLeadsAPI';
@@ -82,11 +83,12 @@ import {
   MEPMA_DPR_CUSTOM_ROUTE,
   mapSubmittedDataToMepmaLead,
 } from '../constants/mepmaDprSubmittedData';
-import apiClient from '../api/apiClient';
+import apiClient, { apiErrorMessage, isRequestTimeout, REPORT_STILL_RUNNING_MESSAGE } from '../api/apiClient';
 
 const AI_TERM_LOAN_TEMPLATES = [
   'TERM_LOAN_SERVICE_WITHOUT_STOCK',
   'TERM_LOAN_MANUFACTURING_SERVICE_WITH_STOCK',
+  'STOCK_FORM',
   'TERM_LOAN_CC',
   'TERM_LOAN_EV_VEHICLE',
   'TERM_LOAN_OTHER_THAN_EV_VEHICLE',
@@ -707,7 +709,7 @@ const GeneratePage = () => {
       templateId,
     });
     setReportTitle(resolvedTitle);
-    const isTermLoan = (templateId || '').toUpperCase().includes('TERM_LOAN');
+    const isTermLoan = isTermLoanTemplateId(templateId);
     if (isTermLoan) {
       setShowAnalysisModal(true);
     } else {
@@ -789,13 +791,11 @@ const GeneratePage = () => {
       throw new Error('Full report generation failed');
     } catch (error) {
       console.error('Error generating full report:', error);
-      const nonEvVehicle = activeTemplateKey === 'TERM_LOAN_OTHER_THAN_EV_VEHICLE';
-      const responseMessage = error?.response?.data?.message || error?.response?.data?.error;
-      const nonEvReason = (typeof error === 'string' && error.trim())
-        || (typeof responseMessage === 'string' && responseMessage.trim())
-        || (typeof error?.message === 'string' && error.message.trim())
-        || 'Failed to generate full AI report';
-      toast.error(nonEvVehicle ? nonEvReason : (error.message || 'Failed to generate full AI report'));
+      if (isRequestTimeout(error)) {
+        toast(REPORT_STILL_RUNNING_MESSAGE, { duration: 20000 });
+      } else {
+        toast.error(apiErrorMessage(error, 'Failed to generate full AI report'));
+      }
       return null;
     } finally {
       setIsGeneratingFullReport(false);
@@ -1307,6 +1307,20 @@ const GeneratePage = () => {
                 savingDraft={savingDraft}
               />
             )}
+            {(activeTemplateKey === 'STOCK_FORM') && (
+              <FRStockForm
+                onSubmit={handleFormSubmit}
+                templateId={templateId}
+                onFormDataChange={handleFormDataChange}
+                isProcessing={isProcessing}
+                initialData={stage1InitialData}
+                preferSavedValues={Boolean(draftId)}
+                presetSector={presetSector}
+                lockSector={lockSector}
+                onSaveDraft={handleSaveDraftFromForm}
+                savingDraft={savingDraft}
+              />
+            )}
             {(activeTemplateKey === 'TERM_LOAN_CC') && (
               <FRTermLoanCCForm
                 onSubmit={handleFormSubmit}
@@ -1411,6 +1425,7 @@ const GeneratePage = () => {
                 'GOLD_LOAN',
                 'TERM_LOAN_SERVICE_WITHOUT_STOCK',
                 'TERM_LOAN_MANUFACTURING_SERVICE_WITH_STOCK',
+                'STOCK_FORM',
                 'TERM_LOAN_CC',
                 'TERM_LOAN_EV_VEHICLE',
                 'TERM_LOAN_OTHER_THAN_EV_VEHICLE',

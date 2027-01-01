@@ -3,9 +3,9 @@ import { X, CreditCard, CheckCircle2, ShieldCheck, AlertCircle, Gift, Link2, Cop
 import { motion, AnimatePresence } from 'framer-motion';
 import { useSelector } from 'react-redux';
 import { reportAPI, pricingAPI } from '../../api/endpoints';
-import apiClient from '../../api/apiClient';
+import apiClient, { apiErrorMessage } from '../../api/apiClient';
 import { resolveReportTitle } from '../../utils/reportTitle';
-import { isVehicleTemplateId } from '../../utils/templateSectorConfig';
+import { getFormTenure } from '../../utils/formTenure';
 import toast from 'react-hot-toast';
 import useAuth from '../../hooks/useAuth';
 import { normalizeUserRole } from '../../utils/normalizeUserRole';
@@ -82,6 +82,7 @@ const PaymentModal = ({
   const [loading, setLoading] = useState(false);
   const [pricing, setPricing] = useState(null);
   const [loadingPricing, setLoadingPricing] = useState(true);
+  const [pricingError, setPricingError] = useState('');
   const [selectedSheets, setSelectedSheets] = useState({});
   const [freeCreditsCount, setFreeCreditsCount] = useState(0);
   const [loadingFreeCredits, setLoadingFreeCredits] = useState(false);
@@ -93,7 +94,6 @@ const PaymentModal = ({
   const pollRef = useRef(null);
   const isBetaMode = import.meta.env.VITE_BETA_MODE === 'true';
   const savedFormData = useSelector((state) => state.report.formData);
-  const isVehicleTemplate = isVehicleTemplateId(templateId);
   const userRole = normalizeUserRole(user?.role);
   // channel partners submit without paying; they pay the admin-set amount at download
   const cpPayAtDownload = userRole === 'customer_service';
@@ -109,6 +109,8 @@ const PaymentModal = ({
   const billToCustomer = payerChoice === 'customer';
   const billToBankManager = payerChoice === 'bank_manager';
   const effectiveFreeCredits = (billToCustomer || billToBankManager) ? 0 : freeCreditsCount;
+  // Without a price nothing new can be ordered. An existing report has its own saved amount.
+  const orderBlocked = Boolean(pricingError) && !existingReportId;
 
   const extractBankDetails = () => {
     if (!savedFormData) {
@@ -168,6 +170,11 @@ const PaymentModal = ({
     if (!isOpen) { cpAutoSubmitted.current = false; cpSubmitDone.current = false; return; }
     if (!cpPayAtDownload || cpAutoSubmitted.current || loadingPricing || loadingFreeCredits) return;
     cpAutoSubmitted.current = true;
+    if (orderBlocked) {
+      toast.error(pricingError);
+      onClose();
+      return;
+    }
     handlePayment().finally(() => {
       // on success finishPaid() already closed the modal; on error close the overlay too
       if (!cpSubmitDone.current) onClose();
@@ -208,24 +215,17 @@ const PaymentModal = ({
   const fetchPricing = async () => {
     try {
       setLoadingPricing(true);
-      const response = await pricingAPI.getTemplatePricing(templateId);
+      setPricingError('');
+      const response = await pricingAPI.getTemplatePricing(templateId, getFormTenure(templateId, savedFormData));
       const pricingData = response.data;
       setPricing(pricingData);
 
       const initialSelection = {};
 
       if (pricingData.analysis_sheets) {
-        const analysisList = isVehicleTemplate
-          ? pricingData.analysis_sheets.filter(
-              (s) => String(s.sheet_name || '').toUpperCase() === 'IRR'
-            )
-          : pricingData.analysis_sheets;
-        analysisList.forEach(sheet => {
-          initialSelection[sheet.sheet_name] = initialSelections?.[sheet.sheet_name] ?? (sheet.required || false);
+        pricingData.analysis_sheets.forEach(sheet => {
+          initialSelection[sheet.sheet_name] = sheet.required || Boolean(initialSelections?.[sheet.sheet_name]);
         });
-      }
-      if (isVehicleTemplate) {
-        initialSelection.IRR = true;
       }
 
       if (pricingData.sheet_pricing) {
@@ -241,7 +241,9 @@ const PaymentModal = ({
       setSelectedSheets(initialSelection);
     } catch (error) {
       console.error('Failed to fetch pricing:', error);
-      setPricing({ price_per_credit: 500, credits_required: 1, is_default: true });
+      setPricing(null);
+      setSelectedSheets({});
+      setPricingError(apiErrorMessage(error, 'The price of this report could not be loaded'));
     } finally {
       setLoadingPricing(false);
     }
@@ -252,7 +254,7 @@ const PaymentModal = ({
   };
 
   const calculateTotalPrice = () => {
-    if (!pricing) return 500;
+    if (!pricing) return 0;
     let total = pricing.base_price || 0;
 
     // Add logic to sum prices based on selectedSheets (simplified for brevity, ensuring logic matches original)
@@ -284,6 +286,9 @@ const PaymentModal = ({
 
     return calcTotal;
   };
+
+  // ₹0 in Template Configuration: no payment and no free credit is used
+  const isFreeReport = Boolean(pricing) && calculateTotalPrice() === 0;
 
   const buildSelectedSheetsData = () => {
     const selectedSheetsData = [];
@@ -460,17 +465,34 @@ const PaymentModal = ({
   const extractErrorMessage = (err, fallback) =>
     typeof err === 'string' && err.trim() ? err : (err?.response?.data?.error || err?.message || fallback);
 
+  // The payment link needs a finished, CA-approved PDF. Before that, nothing is sent:
+  // the server sends the link and amount to the customer automatically at approval.
+  const AUTO_PAYMENT_REQUEST_NOTE =
+    'Report is being generated. After CA approval the customer automatically gets the payment link and amount on WhatsApp and email.';
+
   const handleSendPaymentRequest = async () => {
     try {
       setSendingRequest(true);
       if (existingReportId) {
+        let readyToSend = false;
         try {
-          const sendRes = await reportAPI.sendReportPaymentRequest(existingReportId);
-          const link = sendRes.data?.payment_link_url || '';
-          setPaymentLinkUrl(link);
-          toast.success(sendRes.data?.warning || 'Shareable payment link is ready. Anyone can pay it without logging in.');
-        } catch (sendError) {
-          toast.error(extractErrorMessage(sendError, 'Payment request could not be sent. Generating report anyway.'));
+          const statusRes = await reportAPI.getReportPaymentStatus(existingReportId);
+          const status = statusRes.data || statusRes;
+          readyToSend = status.validation_status === 'approved' && Boolean(status.generation_complete);
+        } catch {
+          readyToSend = false;
+        }
+        if (readyToSend) {
+          try {
+            const sendRes = await reportAPI.sendReportPaymentRequest(existingReportId);
+            const link = sendRes.data?.payment_link_url || '';
+            setPaymentLinkUrl(link);
+            toast.success(sendRes.data?.warning || 'Payment link sent. Anyone can pay it without logging in.');
+          } catch (sendError) {
+            toast.error(extractErrorMessage(sendError, 'Payment request could not be sent. Use "Send / resend payment request" on the request page.'));
+          }
+        } else {
+          toast.success(AUTO_PAYMENT_REQUEST_NOTE);
         }
         finishPaid(existingReportId, calculateTotalPrice(), {
           selected_sheets: buildSelectedSheetsData(),
@@ -488,17 +510,8 @@ const PaymentModal = ({
         });
         return;
       }
-      if (order.payment_link_error && !order.payment_link_url) {
-        toast.error(order.payment_link_error);
-      }
-      try {
-        const sendRes = await reportAPI.sendReportPaymentRequest(order.report_id);
-        const link = sendRes.data?.payment_link_url || order.payment_link_url;
-        setPaymentLinkUrl(link || '');
-        toast.success(sendRes.data?.warning || 'Shareable payment link is ready. Anyone can pay it without logging in.');
-      } catch (sendError) {
-        toast.error(extractErrorMessage(sendError, 'Payment request could not be sent. Generating report anyway.'));
-      }
+      // New report: the PDF does not exist yet, so no link is sent now (see AUTO_PAYMENT_REQUEST_NOTE).
+      toast.success(AUTO_PAYMENT_REQUEST_NOTE);
       finishPaid(order.report_id, order.amount, {
         selected_sheets: order.selected_sheets,
         generate_without_payment: true,
@@ -903,6 +916,12 @@ const PaymentModal = ({
                     </div>
                   )}
 
+                  {pricingError && (
+                    <p role="alert" className="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700">
+                      {pricingError}
+                    </p>
+                  )}
+
                   {isBetaMode ? (
                     <div className="bg-green-50 border border-green-200 rounded-xl p-4 flex gap-3">
                       <div className="bg-green-100 p-2 rounded-full h-fit">
@@ -916,7 +935,7 @@ const PaymentModal = ({
                   ) : (
                     <div className="bg-gray-50 border border-gray-100 rounded-xl p-4 flex justify-between items-center">
                       <span className="text-gray-700 font-medium text-sm">Base Price</span>
-                      <span className="text-gray-900 font-bold">₹{pricing?.base_price || 0}</span>
+                      <span className="text-gray-900 font-bold">{pricing ? `₹${pricing.base_price || 0}` : '—'}</span>
                     </div>
                   )}
 
@@ -927,17 +946,13 @@ const PaymentModal = ({
                       <div className="space-y-2">
                         {/* Analysis Sheets */}
                         {pricing?.analysis_sheets?.filter(s => {
-                          if (s.is_visible === false) return false;
-                          if (isVehicleTemplate) {
-                            return String(s.sheet_name || '').toUpperCase() === 'IRR';
-                          }
-                          return true;
+                          return s.is_visible !== false;
                         }).map((sheet, idx) => (
                           <label
                             key={`as-${idx}`}
                             className={`flex items-center justify-between p-3 rounded-xl border transition-all cursor-pointer ${selectedSheets[sheet.sheet_name]
-                                ? 'border-purple-600 bg-purple-50 ring-1 ring-purple-600'
-                                : 'border-gray-200 hover:border-gray-300'
+                              ? 'border-purple-600 bg-purple-50 ring-1 ring-purple-600'
+                              : 'border-gray-200 hover:border-gray-300'
                               }`}
                           >
                             <div className="flex items-center gap-3">
@@ -966,8 +981,8 @@ const PaymentModal = ({
                           <label
                             key={`sp-${idx}`}
                             className={`flex items-center justify-between p-3 rounded-xl border transition-all cursor-pointer ${selectedSheets[sheet.sheet_name]
-                                ? 'border-purple-600 bg-purple-50 ring-1 ring-purple-600'
-                                : 'border-gray-200 hover:border-gray-300'
+                              ? 'border-purple-600 bg-purple-50 ring-1 ring-purple-600'
+                              : 'border-gray-200 hover:border-gray-300'
                               }`}
                           >
                             <div className="flex items-center gap-3">
@@ -1001,8 +1016,8 @@ const PaymentModal = ({
                   {cpPayAtDownload
                     ? <span className="text-green-600">₹0</span>
                     : isBetaMode || (!showPayerChooser && !billToCustomer && !existingReportId && effectiveFreeCredits > 0)
-                    ? <span className="text-green-600">FREE</span>
-                    : <>₹{calculateTotalPrice()}<span className="text-lg text-gray-400 font-medium">.00</span></>
+                      ? <span className="text-green-600">FREE</span>
+                      : !pricing ? '—' : <>₹{calculateTotalPrice()}<span className="text-lg text-gray-400 font-medium">.00</span></>
                   }
                 </span>
               </div>
@@ -1059,7 +1074,7 @@ const PaymentModal = ({
                 <div className="space-y-3">
                   <button
                     onClick={handleSendPaymentRequest}
-                    disabled={sendingRequest || loadingPricing}
+                    disabled={sendingRequest || loadingPricing || orderBlocked}
                     className="w-full py-3.5 rounded-xl font-bold text-lg text-white shadow-lg bg-gray-900 hover:bg-gray-800 disabled:opacity-70 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                   >
                     {sendingRequest ? (
@@ -1092,23 +1107,23 @@ const PaymentModal = ({
                     </div>
                   )}
                   {!lockPayer && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPayerChoice(null);
-                      setCustomerOrder(null);
-                    }}
-                    className="w-full py-2 text-xs font-semibold text-gray-500 hover:text-gray-800"
-                  >
-                    Change who pays
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPayerChoice(null);
+                        setCustomerOrder(null);
+                      }}
+                      className="w-full py-2 text-xs font-semibold text-gray-500 hover:text-gray-800"
+                    >
+                      Change who pays
+                    </button>
                   )}
                 </div>
               ) : billToBankManager && !isBetaMode ? (
                 <div className="space-y-3">
                   <button
                     onClick={handleSendBankManagerPaymentRequest}
-                    disabled={sendingRequest || loadingPricing}
+                    disabled={sendingRequest || loadingPricing || orderBlocked}
                     className="w-full py-3.5 rounded-xl font-bold text-lg text-white shadow-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-70 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                   >
                     {sendingRequest ? (
@@ -1137,55 +1152,54 @@ const PaymentModal = ({
                   )}
                 </div>
               ) : (
-              <div className="space-y-3">
-              <button
-                onClick={handlePayment}
-                disabled={loading || loadingPricing || loadingFreeCredits}
-                className={`w-full py-3.5 rounded-xl font-bold text-lg text-white shadow-lg transition-all transform active:scale-[0.98] ${
-                  isBetaMode || effectiveFreeCredits > 0
-                    ? 'bg-green-600 hover:bg-green-700 shadow-green-200'
-                    : 'bg-gray-900 hover:bg-gray-800 shadow-gray-200'
-                  } disabled:opacity-70 disabled:cursor-not-allowed flex items-center justify-center gap-2`}
-              >
-                {loading ? (
-                  <>
-                    <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    Processing...
-                  </>
-                ) : (
-                  <>
-                    {isBetaMode ? "Generate Report Now" : cpPayAtDownload ? "Submit Report" : effectiveFreeCredits > 0 ? "Use Free Credit & Generate" : "Proceed to Payment"}
-                  </>
-                )}
-              </button>
-              {userRole === 'customer' && Boolean(requestId) && !isBetaMode && !payerChoice && (
-                <button
-                  type="button"
-                  onClick={() => setPayerChoice('bank_manager')}
-                  className="w-full py-2.5 text-sm font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl flex items-center justify-center gap-2 transition-colors mt-2"
-                >
-                  <Share2 className="w-4 h-4 text-blue-600" />
-                  Forward payment to Bank Manager instead
-                </button>
-              )}
-              {cpPayAtDownload && (
-                <p className="text-xs text-gray-500 text-center">
-                  No payment now. After admin approval you'll pay the amount set by admin when downloading.
-                </p>
-              )}
-              {(payerChoice === 'customer_service' || payerChoice === 'admin') && !lockPayer && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPayerChoice(null);
-                    setCustomerOrder(null);
-                  }}
-                  className="w-full py-2 text-xs font-semibold text-gray-500 hover:text-gray-800"
-                >
-                  Change who pays
-                </button>
-              )}
-              </div>
+                <div className="space-y-3">
+                  <button
+                    onClick={handlePayment}
+                    disabled={loading || loadingPricing || loadingFreeCredits || orderBlocked}
+                    className={`w-full py-3.5 rounded-xl font-bold text-lg text-white shadow-lg transition-all transform active:scale-[0.98] ${isBetaMode || effectiveFreeCredits > 0
+                        ? 'bg-green-600 hover:bg-green-700 shadow-green-200'
+                        : 'bg-gray-900 hover:bg-gray-800 shadow-gray-200'
+                      } disabled:opacity-70 disabled:cursor-not-allowed flex items-center justify-center gap-2`}
+                  >
+                    {loading ? (
+                      <>
+                        <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                        Processing...
+                      </>
+                    ) : (
+                      <>
+                        {isBetaMode || isFreeReport ? "Generate Report Now" : cpPayAtDownload ? "Submit Report" : effectiveFreeCredits > 0 ? "Use Free Credit & Generate" : "Proceed to Payment"}
+                      </>
+                    )}
+                  </button>
+                  {cpPayAtDownload && (
+                    <p className="text-xs text-gray-500 text-center">
+                      No payment now. After admin approval you'll pay the amount set by admin when downloading.
+                    </p>
+                  )}
+                  {userRole === 'customer' && Boolean(requestId) && !isBetaMode && !payerChoice && (
+                    <button
+                      type="button"
+                      onClick={() => setPayerChoice('bank_manager')}
+                      className="w-full py-2.5 text-sm font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl flex items-center justify-center gap-2 transition-colors mt-2"
+                    >
+                      <Share2 className="w-4 h-4 text-blue-600" />
+                      Forward payment to Bank Manager instead
+                    </button>
+                  )}
+                  {(payerChoice === 'customer_service' || payerChoice === 'admin') && !lockPayer && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPayerChoice(null);
+                        setCustomerOrder(null);
+                      }}
+                      className="w-full py-2 text-xs font-semibold text-gray-500 hover:text-gray-800"
+                    >
+                      Change who pays
+                    </button>
+                  )}
+                </div>
               )}
 
               {!isBetaMode && !cpPayAtDownload && (

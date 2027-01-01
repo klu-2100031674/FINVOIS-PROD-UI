@@ -6,6 +6,7 @@ import useAuth from '../../hooks/useAuth';
 import { effectiveUserRole } from '../../utils/normalizeUserRole';
 import { WORKFLOW_KEYS, workflowFromLead } from '../../utils/dprWorkflowStatus';
 import { canShowReportFileButton } from '../../utils/reportDownloadVisibility';
+import { readPdfBlob } from '../../utils/pdfBlob';
 
 function requestIdFromLead(lead) {
   const nested = lead?.departmentRequestId;
@@ -82,7 +83,7 @@ const DprLeadReportActions = ({ lead }) => {
 
   const viewPdf = async () => {
     const res = await fetchReportBlob(requestId, 'pdf', true);
-    const blob = new Blob([res.data], { type: 'application/pdf' });
+    const blob = await readPdfBlob(res);
     const url = URL.createObjectURL(blob);
     window.open(url, '_blank', 'noopener,noreferrer');
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
@@ -90,11 +91,9 @@ const DprLeadReportActions = ({ lead }) => {
 
   const downloadFile = async (kind) => {
     const res = await fetchReportBlob(requestId, kind, false);
-    const type =
-      kind === 'excel'
-        ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-        : 'application/pdf';
-    const blob = new Blob([res.data], { type });
+    const blob = kind === 'pdf'
+      ? await readPdfBlob(res)
+      : new Blob([res.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;

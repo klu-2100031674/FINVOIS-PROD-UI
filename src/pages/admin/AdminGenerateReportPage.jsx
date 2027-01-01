@@ -3,12 +3,11 @@
  * Allows admins to generate reports without payment/credits check
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { fetchTemplates, selectTemplates, selectTemplateLoading } from '../../store/slices/templateSlice';
 import { clearGeneratedExcel, clearFormData, clearRelatedDocuments } from '../../store/slices/reportSlice';
-import { getTemplateById, getTemplates } from '../../utils/templateMetadata';
 import { assignNewReportSession } from '../../utils/reportSession';
 import { AdminLayout } from '../../components/layouts';
 import { Loading } from '../../components/common';
@@ -20,19 +19,6 @@ import {
   Zap,
   Shield
 } from 'lucide-react';
-
-function ensureCoreAdminTemplates(templates) {
-  const list = Array.isArray(templates) ? [...templates] : [];
-  const existingIds = new Set(list.map((t) => String(t?.id || '').toUpperCase()));
-  const allStatic = getTemplates();
-  for (const staticTpl of allStatic) {
-    if (!existingIds.has(String(staticTpl.id).toUpperCase())) {
-      list.push(staticTpl);
-      existingIds.add(String(staticTpl.id).toUpperCase());
-    }
-  }
-  return list;
-}
 
 const AdminGenerateReportPage = () => {
   const navigate = useNavigate();
@@ -65,9 +51,7 @@ const AdminGenerateReportPage = () => {
     navigate(`/generate?${params.toString()}`);
   };
 
-  const templatesWithGoldLoan = useMemo(() => ensureCoreAdminTemplates(templates), [templates]);
-
-  const filteredTemplates = templatesWithGoldLoan.filter((template) => {
+  const filteredTemplates = templates.filter((template) => {
     const matchesSearch = template.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
                          template.description?.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesCategory = !selectedCategory || template.properties?.['Type of Report'] === selectedCategory;
@@ -77,7 +61,7 @@ const AdminGenerateReportPage = () => {
   // Extract unique categories for the filter dropdown
   const uniqueCategories = [
     ...new Set(
-      templatesWithGoldLoan.map(template => template.properties?.['Type of Report'])
+      templates.map(template => template.properties?.['Type of Report'])
     )
   ].filter(Boolean);
 
@@ -156,7 +140,7 @@ const AdminGenerateReportPage = () => {
                 <FileText className="w-5 h-5 text-[#7e22ce]" />
               </div>
               <div>
-                <p className="text-2xl font-bold text-gray-800">{templatesWithGoldLoan.length}</p>
+                <p className="text-2xl font-bold text-gray-800">{templates.length}</p>
                 <p className="text-sm text-gray-500">Total Templates</p>
               </div>
             </div>

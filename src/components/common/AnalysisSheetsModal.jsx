@@ -6,21 +6,16 @@ import { Button, Loading } from '../common';
 import toast from 'react-hot-toast';
 import { isVehicleTemplateId } from '../../utils/templateSectorConfig';
 import useAuth from '../../hooks/useAuth';
+import { useSelector } from 'react-redux';
+import { apiErrorMessage } from '../../api/apiClient';
+import { getFormTenure } from '../../utils/formTenure';
 import { normalizeUserRole } from '../../utils/normalizeUserRole';
-
-const VEHICLE_IRR_SHEET = {
-  sheet_name: 'IRR',
-  display_name: 'IRR for the Project',
-  required: true,
-  is_visible: true,
-  price: 0,
-  amount_display: 'Included',
-};
 
 /**
  * Analysis Sheets Modal for Term Loans
- * Collects user preferences for optional analysis sheets and extra data
- * Vehicle templates (EV / Other-than-EV / JCB / Drone): IRR only.
+ * Collects user preferences for optional analysis sheets and extra data.
+ * The rows come from Template Configuration: Visible rows are listed, Req rows are
+ * preselected and locked (also when they are not listed).
  */
 const AnalysisSheetsModal = ({
   isOpen,
@@ -34,6 +29,8 @@ const AnalysisSheetsModal = ({
   const [loading, setLoading] = useState(true);
   const [analysisSheets, setAnalysisSheets] = useState([]);
   const [selections, setSelections] = useState({});
+  const [loadError, setLoadError] = useState('');
+  const savedFormData = useSelector((state) => state.report.formData);
   const [extraData, setExtraData] = useState({
     sensitivity: {
       sellingPriceDecrease: 10,
@@ -56,39 +53,25 @@ const AnalysisSheetsModal = ({
   const fetchAnalysisConfig = async () => {
     try {
       setLoading(true);
-      const response = await pricingAPI.getTemplatePricing(templateId);
-      let sheets = response.data.analysis_sheets || [];
-
-      // Vehicles: only show IRR in Additional Financial Evaluation
-      if (isVehicleTemplateId(templateId)) {
-        const irrFromApi = sheets.find(
-          (s) => String(s.sheet_name || '').toUpperCase() === 'IRR'
-        );
-        sheets = [
-          {
-            ...VEHICLE_IRR_SHEET,
-            ...(irrFromApi || {}),
-            sheet_name: 'IRR',
-            display_name: irrFromApi?.display_name || VEHICLE_IRR_SHEET.display_name,
-            required: true,
-            is_visible: true,
-          },
-        ];
-      }
-
+      setLoadError('');
+      const response = await pricingAPI.getTemplatePricing(templateId, getFormTenure(templateId, savedFormData));
+      const sheets = response.data.analysis_sheets || [];
       setAnalysisSheets(sheets);
 
       const initialSelections = {};
       sheets.forEach(sheet => {
         initialSelections[sheet.sheet_name] = sheet.required || false;
       });
-      if (isVehicleTemplateId(templateId)) {
-        initialSelections.IRR = true;
-      }
       setSelections(initialSelections);
+
+      // Nothing for the user to choose: go straight to payment
+      if (!sheets.some((sheet) => sheet.is_visible !== false)) {
+        confirmSelections(initialSelections);
+      }
     } catch (error) {
       console.error('Failed to fetch analysis config:', error);
-      toast.error('Failed to load analysis options');
+      setAnalysisSheets([]);
+      setLoadError(apiErrorMessage(error, 'Failed to load analysis options'));
     } finally {
       setLoading(false);
     }
@@ -114,9 +97,18 @@ const AnalysisSheetsModal = ({
     }));
   };
 
+  const confirmSelections = (chosen) => {
+    onConfirm({
+      selectedSheets: Object.keys(chosen).filter(name => chosen[name]),
+      allSelections: { ...chosen },
+      extraData: isVehicleTemplateId(templateId) ? null : extraData,
+    });
+  };
+
   const handleSubmit = () => {
-    // Validate BEP data if BEP is selected and not service sector
-    if (templateId !== 'TERM_LOAN_SERVICE_WITHOUT_STOCK' && (selections['BEP analysis'] || selections['BEP'])) {
+    // Validate BEP data if its form is shown (BEP selected and visible, not service sector)
+    const isShown = (name) => selections[name] && analysisSheets.find(s => s.sheet_name === name)?.is_visible !== false;
+    if (templateId !== 'TERM_LOAN_SERVICE_WITHOUT_STOCK' && (isShown('BEP analysis') || isShown('BEP'))) {
       const { productManufactured, sellingPricePerUnit, plantCapacity } = extraData.bep;
       if (!productManufactured || !sellingPricePerUnit || !plantCapacity) {
         toast.error('Please fill all BEP details to proceed');
@@ -124,19 +116,7 @@ const AnalysisSheetsModal = ({
       }
     }
 
-    let selectedSheets = Object.keys(selections).filter(name => selections[name]);
-    if (isVehicleTemplateId(templateId) && !selectedSheets.includes('IRR')) {
-      selectedSheets = [...selectedSheets, 'IRR'];
-    }
-
-    onConfirm({
-      selectedSheets,
-      allSelections: {
-        ...selections,
-        ...(isVehicleTemplateId(templateId) ? { IRR: true } : {}),
-      },
-      extraData: isVehicleTemplateId(templateId) ? null : extraData,
-    });
+    confirmSelections(selections);
   };
 
   if (!isOpen) return null;
@@ -186,6 +166,8 @@ const AnalysisSheetsModal = ({
                   <Loading />
                   <p className="mt-4 text-gray-500 text-sm">Loading options...</p>
                 </div>
+              ) : loadError ? (
+                <p role="alert" className="py-16 text-center text-sm text-red-600">{loadError}</p>
               ) : (
                 <div className="space-y-8">
                   {/* Analysis Sheet Selection */}
@@ -200,8 +182,8 @@ const AnalysisSheetsModal = ({
                             whileHover={!sheet.required ? { y: -2 } : {}}
                             onClick={() => handleToggle(sheet.sheet_name)}
                             className={`relative p-4 rounded-xl border-2 cursor-pointer transition-all duration-200 group ${isSelected
-                                ? 'border-purple-600 bg-purple-50/50 shadow-sm'
-                                : 'border-gray-100 bg-white hover:border-purple-200 hover:shadow-md'
+                              ? 'border-purple-600 bg-purple-50/50 shadow-sm'
+                              : 'border-gray-100 bg-white hover:border-purple-200 hover:shadow-md'
                               }`}
                           >
                             <div className="flex justify-between items-start mb-2">
@@ -358,7 +340,7 @@ const AnalysisSheetsModal = ({
               <button
                 onClick={handleSubmit}
                 className="px-8 py-2.5 rounded-xl font-bold text-white bg-gray-900 hover:bg-gray-800 shadow-lg shadow-gray-200 active:scale-95 transition-all flex items-center justify-center gap-2 text-sm"
-                disabled={loading}
+                disabled={loading || Boolean(loadError)}
               >
                 {cpPayAtDownload ? 'Continue' : 'Continue to Payment'}
                 <ChevronRightIcon className="w-4 h-4" />

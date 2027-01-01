@@ -42,6 +42,7 @@ export { default as AdminPage } from './AdminPage';
 export { default as AdminPaymentsPage } from './AdminPaymentsPage';
 export { default as FRTermLoanFormPage } from './FRTermLoanFormPage';
 export { default as FRTermLoanWithStockFormPage } from './FRTermLoanWithStockFormPage';
+export { default as FRStockFormPage } from './FRStockFormPage';
 
 // Auth Flow Pages
 export { default as ForgotPasswordPage } from './ForgotPasswordPage';

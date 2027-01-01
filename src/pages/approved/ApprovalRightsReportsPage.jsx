@@ -5,7 +5,7 @@
  */
 
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { normalizeCc6GiCells } from '../../utils/cc6GeneralInfo';
+import { normalizeCc6GiCells, readCc6GeneralInfo } from '../../utils/cc6GeneralInfo';
 import {
   FileText,
   Check,
@@ -34,7 +34,7 @@ import {
 import { AgentLayout } from '../../components/layouts';
 import ClientLayout from '../../components/layouts/ClientLayout';
 import { useAuth } from '../../hooks';
-import api from '../../api/apiClient';
+import api, { apiErrorMessage } from '../../api/apiClient';
 import toast from 'react-hot-toast';
 import { reportRequiresCaStamp } from '../../utils/frccFormUi';
 import caIndiaStamp from '../../assets/CA_INDIA.jpg';
@@ -48,6 +48,7 @@ import { getTemplateDisplayName } from '../../utils/templateSectorConfig';
 import { buildDedupedReportTypeOptions } from '../../utils/reportTypeOptions';
 import { effectiveUserRole } from '../../utils/normalizeUserRole';
 import { needsCpAmount, isValidAmount } from '../../utils/cpDownloadPayment';
+import { formatRoleForDisplay } from '../../utils/roleDisplay';
 
 const getReportCompanyName = (report) => {
   if (report?.companyId?.companyName) return report.companyId.companyName;
@@ -68,6 +69,7 @@ const getReportNatureOfBusiness = (report) => {
     'TERM_LOAN_CC': 'i15',
     'TERM_LOAN_SERVICE_WITHOUT_STOCK': 'i15',
     'TERM_LOAN_MANUFACTURING_SERVICE_WITH_STOCK': 'i15',
+    'STOCK_FORM': 'i15',
     'TERM_LOAN_EV_VEHICLE': 'i15',
     'TERM_LOAN_OTHER_THAN_EV_VEHICLE': 'i15',
     'TERM_LOAN_JCB_VEHICLE': 'i15',
@@ -86,7 +88,9 @@ const getReportNatureOfBusiness = (report) => {
   return (
     prompts?.firm_constitution?.nature_of_business ||
     prompts?.product_details?.main_product ||
-    (natureCellKey && general[natureCellKey]) ||
+    (normalizedTemplateId === 'CC6'
+      ? readCc6GeneralInfo(general).nature
+      : (natureCellKey && general[natureCellKey])) ||
     fd?.natureOfFirm ||
     fd?.natureOfBusiness ||
     fd?.nature_of_business ||
@@ -108,6 +112,7 @@ const isFrccReport = (templateId) => {
   return [
     'TERM_LOAN_CC',
     'TERM_LOAN_MANUFACTURING_SERVICE_WITH_STOCK',
+    'STOCK_FORM',
     'TERM_LOAN_SERVICE_WITHOUT_STOCK',
     'TERM_LOAN_EV_VEHICLE',
     'TERM_LOAN_OTHER_THAN_EV_VEHICLE',
@@ -368,10 +373,10 @@ const ApprovalRightsReportsPage = () => {
     }
   }, [expandedReport, reports, fetchTemplateConfig]);
 
-  const handleToggleSheet = (reportId, sheetName, templateId) => {
+  const handleToggleSheet = (reportId, sheetName) => {
     setSelectedReportSheets((prev) => ({
       ...prev,
-      [reportId]: toggleSheetInSelection(prev[reportId] || [], sheetName, templateId),
+      [reportId]: toggleSheetInSelection(prev[reportId] || [], sheetName),
     }));
   };
 
@@ -415,7 +420,7 @@ const ApprovalRightsReportsPage = () => {
       }
     } catch (error) {
       console.error('Error updating report sheets:', error);
-      toast.error(error.response?.data?.error || 'An error occurred while updating report sheets');
+      toast.error(apiErrorMessage(error, 'An error occurred while updating report sheets'));
     } finally {
       setUpdatingSheetsId(null);
     }
@@ -1299,7 +1304,7 @@ const ApprovalRightsReportsPage = () => {
                                 <p><span className="text-gray-500">Name:</span> {report.user_id?.name}</p>
                                 <p><span className="text-gray-500">Email:</span> {report.user_id?.email}</p>
                                 <p><span className="text-gray-500">Phone:</span> {report.user_id?.phone || 'N/A'}</p>
-                                <p><span className="text-gray-500">Role:</span> {report.user_id?.role}</p>
+                                <p><span className="text-gray-500">Role:</span> {report.user_id ? formatRoleForDisplay(report.user_id.role, report.user_id) : 'N/A'}</p>
                                 {getReportCompanyName(report) && (
                                   <p><span className="text-gray-500">Company:</span> {getReportCompanyName(report)}</p>
                                 )}
@@ -1367,7 +1372,6 @@ const ApprovalRightsReportsPage = () => {
                                 fullReportSheets: templateConfigs[report.templateId]?.full_report_sheets,
                                 requested: report.requested_sheets,
                                 selected: selectedReportSheets[report._id],
-                                templateId: report.templateId,
                               });
                               const hasSheetSection = sheetCatalog.length > 0 || report.analysis_options;
                               if (!hasSheetSection) return null;
@@ -1409,8 +1413,7 @@ const ApprovalRightsReportsPage = () => {
                                           {sheetCatalog.map((sheet) => {
                                             const isSelected = isSheetInSelection(
                                               sheet,
-                                              activeSelection,
-                                              report.templateId
+                                              activeSelection
                                             );
                                             return (
                                               <label
@@ -1423,7 +1426,7 @@ const ApprovalRightsReportsPage = () => {
                                                 <input
                                                   type="checkbox"
                                                   checked={isSelected}
-                                                  onChange={() => handleToggleSheet(report._id, sheet, report.templateId)}
+                                                  onChange={() => handleToggleSheet(report._id, sheet)}
                                                   className="w-3.5 h-3.5 text-purple-600 border-gray-300 rounded focus:ring-purple-500 cursor-pointer"
                                                 />
                                                 <span>{sheet}</span>

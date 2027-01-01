@@ -4,7 +4,13 @@ import { CreditCard, Link2, Share2 } from 'lucide-react';
 import api, { apiErrorMessage } from '../api/apiClient';
 import { reportAPI } from '../api/endpoints';
 import useAuth from '../hooks/useAuth';
-import { canCreateOrSharePaymentLink, reportHasGeneratedPdf, shareablePaymentLink } from '../utils/reportDownloadVisibility';
+import {
+  canCreateOrSharePaymentLink,
+  isReportApprovedForPayment,
+  isReportRejected,
+  reportHasGeneratedPdf,
+  shareablePaymentLink,
+} from '../utils/reportDownloadVisibility';
 
 const RAZORPAY_CHECKOUT_URL = 'https://checkout.razorpay.com/v1/checkout.js';
 
@@ -64,7 +70,8 @@ export function ForwardToBankManagerButton({ request, onForwarded, className = '
 
   // Bank Managers do not forward to themselves
   if (user?.role === 'bank_manager') return null;
-  if (!pending || !reportHasGeneratedPdf(request)) return null;
+  // Before approval the server only saves the bank manager; the link follows at approval.
+  if (!pending || !reportHasGeneratedPdf(request) || isReportRejected(request)) return null;
 
   const existingPhone = findReferralPhone(request);
   const submitted = request?.submittedData || {};
@@ -212,7 +219,15 @@ export default function CustomerPayNowButton({ request, onPaid, className = '' }
   const amount = Number(request?.reportId?.payment?.amount || 0);
   const reportId = request?.reportId?._id || request?.reportId;
 
-  if (!pending || !reportHasGeneratedPdf(request)) return null;
+  if (!pending || !reportHasGeneratedPdf(request) || isReportRejected(request)) return null;
+
+  if (!isReportApprovedForPayment(request)) {
+    return (
+      <span className="inline-flex items-center text-xs text-gray-600 bg-gray-50 px-2.5 py-1 rounded-md border border-gray-200">
+        Payment opens after CA approval
+      </span>
+    );
+  }
 
   // Rule #3: If bank manager, can only pay if forwarded to bank manager
   const isBankManager = user?.role === 'bank_manager';

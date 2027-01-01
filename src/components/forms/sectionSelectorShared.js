@@ -438,12 +438,20 @@ const CC_GI_ROW3 = {
   firm: 'i3', status: 'i4', person: 'i5', address: 'i6', phone: 'i7', sector: 'i8', nature: 'i9',
 };
 const CC6_GI = {
-  firm: 'i3', status: 'i4', person: 'i5', address: 'i6', phone: 'i9', sector: 'i7', nature: 'i8',
+  firm: 'i3', status: 'i4', person: 'i5', address: 'i6', phone: 'i7', sector: 'i8', nature: 'i9',
 };
 const TERM_GI = {
   firm: 'i17', status: 'i7', person: 'i8', address: 'i16', phone: 'i9', sector: 'i14', nature: 'i15',
   pan: 'i11', firmPan: 'i18', aadhaar: 'i10', education: 'i19', caste: 'i21', age: 'i12',
 };
+
+/** True only for Format CC6, the one template whose I7–I9 hold Contact / Sector / Nature. */
+export function isCc6Template(templateId) {
+  const raw = String(templateId || '').toUpperCase();
+  if (raw.includes('TERM_LOAN') || raw.includes('TERM LOAN')) return false;
+  const match = raw.match(/(?:^|[^A-Z])(?:FR)?CC(\d+)\b/) || raw.match(/FORMAT\s*CC(\d+)/);
+  return Boolean(match && match[1] === '6');
+}
 
 /** General Information cells for the template that produced Stage 1. Term-loan layout is the default. */
 export function giCellsForTemplate(templateId) {

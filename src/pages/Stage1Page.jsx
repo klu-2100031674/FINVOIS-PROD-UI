@@ -9,6 +9,7 @@ import { useSelector, useDispatch } from "react-redux";
 import { useAuth } from "../hooks";
 import { Button, Loading, PaymentModal, AnalysisSheetsModal, ReportGenerationModal } from "../components/common";
 import { reportAPI } from "../api/endpoints";
+import { apiErrorMessage, isRequestTimeout, REPORT_STILL_RUNNING_MESSAGE } from "../api/apiClient";
 import { deductAICredits } from "../store/slices/walletSlice";
 import { applyFinalEdits } from "../store/slices/reportSlice";
 import { selectRelatedDocuments, clearRelatedDocuments } from '../store/slices/reportSlice';
@@ -18,6 +19,7 @@ import ClientLayout from "../components/layouts/ClientLayout";
 import AdminLayout from "../components/layouts/AdminLayout";
 import { effectiveUserRole } from "../utils/normalizeUserRole";
 import { hasTableAccess } from "../utils/tableAccess";
+import { isTermLoanTemplateId } from "../utils/templateSectorConfig";
 import { dashboardHomePath, generateHubLandingPath } from "../utils/routePaths";
 
 const Stage1Page = () => {
@@ -97,10 +99,24 @@ const Stage1Page = () => {
       /^(FRCC[1-7]|FORMAT\s*CC[1-7]|CC[1-7])$/i.test(templateId || "")
     );
   }, [templateId]);
+  const isCcFamilyTemplate = useMemo(
+    () => /^(FRCC[1-7]|FORMAT\s*CC[1-7]|CC[1-7]|GOLD_LOAN)$/i.test(templateId || ""),
+    [templateId]
+  );
 
   // Get PDF data from Redux
   const generatedExcel = useSelector((state) => state.report.generatedExcel);
   const formData = useSelector((state) => state.report.formData); // Get saved form data
+  const appliedForm = useSelector((state) => state.report.appliedForm);
+  const ccAppliedForm =
+    isCcFamilyTemplate &&
+    appliedForm &&
+    String(appliedForm.templateId || "").toLowerCase() === String(templateId || "").toLowerCase()
+      ? appliedForm
+      : null;
+  // CC/Gold: the staged workbook is keyed by the session apply-form used, which can
+  // differ from the one derived from this URL (e.g. a draft id saved mid-wizard).
+  const stagedReportSession = ccAppliedForm ? ccAppliedForm.reportSession : reportSession;
   const pdfBase64 = generatedExcel?.data?.pdfBase64;
   const pdfFileName = generatedExcel?.data?.pdfFileName;
   const htmlContent = generatedExcel?.data?.htmlContent;
@@ -577,7 +593,7 @@ const Stage1Page = () => {
           templateId,
           updates,
           recalculate: true,
-          reportSession,
+          reportSession: isCcFamilyTemplate ? stagedReportSession : reportSession,
         })
       ).unwrap();
       toast.success("Final workings recalculated successfully");
@@ -685,7 +701,7 @@ const Stage1Page = () => {
   };
 
   const handleGenerateFullReport = async () => {
-    const isTermLoan = (templateId || "").toUpperCase().includes("TERM_LOAN");
+    const isTermLoan = isTermLoanTemplateId(templateId);
     const resolvedTitle = resolveReportTitle({
       formData,
       reportTitle,
@@ -781,12 +797,20 @@ const Stage1Page = () => {
       const userComment = commentTextArea ? commentTextArea.value.trim() : "";
 
       // Call the full report generation API
-      const result = await reportAPI.generateFullReport(templateId, formData, {
+      // CC/Gold formData is raw form state; the server cannot place asset rows from it.
+      // Send the applied cells too, used only if the staged workbook is not found.
+      const reportFormData =
+        ccAppliedForm?.excelData && formData && typeof formData === "object"
+          ? { ...formData, excelData: ccAppliedForm.excelData }
+          : formData;
+      const result = await reportAPI.generateFullReport(templateId, reportFormData, {
         isAdmin: isAdminMode,
         paidReportId: paidReportId, // Link to the paid report
         analysisOptions: analysisOptions, // Pass analysis options to backend
         sheets: sheets, // Explicit sheet filter (CC templates pass this from payment selection)
-        user_comment: userComment // Pass the optional user comment
+        user_comment: userComment, // Pass the optional user comment
+        // The session lets the API reuse the workbook staged by apply-form (with Stage 1 edits).
+        ...(isCcFamilyTemplate && stagedReportSession ? { reportSession: stagedReportSession } : {}),
       });
 
       if (result.success) {
@@ -823,13 +847,11 @@ const Stage1Page = () => {
       }
     } catch (error) {
       console.error("❌ Error generating full report:", error);
-      const nonEvVehicle = String(templateId || "").toUpperCase() === "TERM_LOAN_OTHER_THAN_EV_VEHICLE";
-      const responseMessage = error?.response?.data?.message || error?.response?.data?.error;
-      const nonEvReason = (typeof error === "string" && error.trim())
-        || (typeof responseMessage === "string" && responseMessage.trim())
-        || (typeof error?.message === "string" && error.message.trim())
-        || "Failed to generate full AI report";
-      toast.error(nonEvVehicle ? nonEvReason : (error.message || "Failed to generate full AI report"));
+      if (isRequestTimeout(error)) {
+        toast(REPORT_STILL_RUNNING_MESSAGE, { duration: 20000 });
+      } else {
+        toast.error(apiErrorMessage(error, "Failed to generate full AI report"));
+      }
       return null;
     } finally {
       setIsGeneratingFullReport(false);

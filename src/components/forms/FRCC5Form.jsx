@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useEffect } from 'react';
+import { buildItemSchedule } from '../../utils/dprSampleFill';
 import {
   DocumentTextIcon,
   CurrencyRupeeIcon,
@@ -292,6 +293,7 @@ const FRCC5Form = ({
   }, []);
 
   const fillTestData = useCallback(() => {
+    const sampleAssets = buildItemSchedule(fixedAssetsMapping, { amountStart: 1001 });
     setFormData({
       'General Information': {
         'i3': 'Global Traders LLP',
@@ -327,163 +329,8 @@ const FRCC5Form = ({
         'i45': 600000, 'i46': 1000000, 'i47': 500000,
         'i48': 200000
       },
-      'Fixed Assets Schedule': {
-        'Plant and Machinery': {
-          items: [
-            { description: 'Drilling Machine', amount: 120000 },
-            { description: 'Lathe Machine', amount: 95000 },
-            { description: 'CNC Machine', amount: 350000 },
-            { description: 'Hydraulic Press', amount: 175000 },
-            { description: 'Cutting Machine', amount: 80000 },
-            { description: 'Welding Machine', amount: 60000 },
-            { description: 'Air Compressor', amount: 50000 },
-            { description: 'Milling Machine', amount: 110000 },
-            { description: 'Packaging Line', amount: 200000 }
-          ],
-          total: 1240000
-        },
-        'Service Equipment': {
-          items: [
-            { description: 'Compressor Unit', amount: 45000 },
-            { description: 'Service Pump', amount: 30000 },
-            { description: 'Tool Kit Set', amount: 15000 },
-            { description: 'Pressure Washer', amount: 25000 },
-            { description: 'Vacuum Cleaner', amount: 12000 },
-            { description: 'Diagnostic Tool', amount: 40000 },
-            { description: 'Maintenance Bench', amount: 22000 },
-            { description: 'Lifting Jack', amount: 35000 },
-            { description: 'Air Blower', amount: 8000 },
-            { description: 'Grease Pump', amount: 10000 }
-          ],
-          total: 242000
-        },
-        'Shed, Construction and Civil works': {
-          items: [
-            { description: 'Main Factory Shed', amount: 850000 },
-            { description: 'Office Block', amount: 350000 },
-            { description: 'Warehouse', amount: 420000 },
-            { description: 'Compound Wall', amount: 125000 },
-            { description: 'Water Drainage', amount: 75000 },
-            { description: 'Security Cabin', amount: 55000 },
-            { description: 'Road Pavement', amount: 95000 },
-            { description: 'Painting and Flooring', amount: 65000 },
-            { description: 'Roof Structure', amount: 140000 },
-            { description: 'Restroom Construction', amount: 40000 }
-          ],
-          total: 2215000
-        },
-        'Land': {
-          items: [
-            { description: 'Industrial Plot', amount: 2000000 },
-            { description: 'Parking Area', amount: 150000 },
-            { description: 'Boundary Wall', amount: 80000 }
-          ],
-          total: 2230000
-        },
-        'Electrical and Plumbing Items': {
-          items: [
-            { description: 'Main Transformer', amount: 120000 },
-            { description: 'Wiring and Cabling', amount: 40000 },
-            { description: 'Control Panel', amount: 55000 },
-            { description: 'UPS System', amount: 35000 },
-            { description: 'Inverter', amount: 25000 },
-            { description: 'Switchboards', amount: 18000 },
-            { description: 'LED Lighting System', amount: 30000 },
-            { description: 'CCTV Wiring', amount: 10000 },
-            { description: 'Generator', amount: 90000 },
-          ],
-          total: 438000
-        },
-        'Electronic Items': {
-          items: [
-            { description: 'Desktop Computers', amount: 60000 },
-            { description: 'Printer', amount: 12000 },
-            { description: 'Scanner', amount: 8000 },
-            { description: 'Router and Modem', amount: 7000 },
-            { description: 'Smart TV', amount: 35000 },
-            { description: 'CCTV Camera', amount: 15000 },
-            { description: 'Projector', amount: 25000 },
-            { description: 'Server System', amount: 90000 },
-            { description: 'Tablets', amount: 18000 },
-            { description: 'Wireless Devices', amount: 10000 }
-          ],
-          total: 280000
-        },
-        'Furniture and Fittings': {
-          items: [
-            { description: 'Office Chairs', amount: 12000 },
-            { description: 'Executive Desk', amount: 18000 },
-            { description: 'Conference Table', amount: 25000 },
-            { description: 'Storage Cabinets', amount: 10000 },
-            { description: 'Display Units', amount: 15000 },
-            { description: 'Partitions', amount: 9000 },
-            { description: 'Reception Desk', amount: 18000 },
-            { description: 'Visitor Sofa', amount: 20000 },
-            { description: 'Cupboards', amount: 8000 },
-            { description: 'Book Shelf', amount: 7000 }
-          ],
-          total: 142000
-        },
-        'Vehicles': {
-          items: [
-            { description: 'Company Car', amount: 600000 },
-            { description: 'Delivery Van', amount: 850000 },
-            { description: 'Forklift', amount: 300000 },
-            { description: 'Pickup Truck', amount: 450000 },
-            { description: 'Bike', amount: 90000 },
-            { description: 'Tractor', amount: 275000 },
-            { description: 'Mini Truck', amount: 350000 },
-            { description: 'Auto Loader', amount: 180000 },
-            { description: 'Electric Vehicle', amount: 400000 },
-            { description: 'Spare Van', amount: 250000 }
-          ],
-          total: 3745000
-        },
-        'Live stock': {
-          items: [
-            { description: 'Cows', amount: 40000 },
-            { description: 'Goats', amount: 15000 },
-            { description: 'Sheep', amount: 12000 },
-            { description: 'Buffaloes', amount: 60000 },
-            { description: 'Horses', amount: 80000 },
-            { description: 'Pigs', amount: 10000 },
-            { description: 'Chickens', amount: 5000 },
-            { description: 'Fish Stock', amount: 7000 },
-            { description: 'Beehives', amount: 3000 }
-          ],
-          total: 232000
-        },
-        'Other Assets (Including Amortisable Assets)': {
-          items: [
-            { description: 'Software License', amount: 25000 },
-            { description: 'Patent Rights', amount: 15000 },
-            { description: 'Trademark Registration', amount: 10000 },
-            { description: 'Copyrights', amount: 12000 },
-            { description: 'Brand Value', amount: 30000 },
-            { description: 'Franchise Rights', amount: 20000 },
-            { description: 'Goodwill', amount: 40000 },
-            { description: 'Insurance Deposit', amount: 5000 },
-            { description: 'Deferred Tax Asset', amount: 8000 },
-            { description: 'Security Deposit', amount: 15000 }
-          ],
-          total: 180000
-        },
-        'Other Assets (Nil Depreciation)': {
-          items: [
-            { description: 'Air Conditioner', amount: 35000 },
-            { description: 'Water Cooler', amount: 12000 },
-            { description: 'Inverter Battery', amount: 10000 },
-            { description: 'Time Attendance Machine', amount: 7000 },
-            { description: 'Fire Extinguisher', amount: 5000 },
-            { description: 'Projector', amount: 20000 },
-            { description: 'Printer', amount: 9000 },
-            { description: 'Router', amount: 4000 },
-            { description: 'Speaker System', amount: 6000 },
-            { description: 'Heater', amount: 3000 }
-          ],
-          total: 111000
-        }
-      },
+      'Fixed Assets Schedule': sampleAssets.schedule,
+      ...sampleAssets.mirrors,
       'Prepared By': {
         'j99': 'PARVEZ AND NARAYANA',
         'j100': 'Chartered Accountants',
@@ -511,11 +358,12 @@ const FRCC5Form = ({
     excelData['i8'] = data['General Information']['i8'];
     excelData['i9'] = data['General Information']['i9'];
 
-    // Prepared By
-    excelData['j99'] = data['Prepared By']?.['j99'];
-    excelData['j100'] = data['Prepared By']?.['j100'];
-    excelData['j101'] = data['Prepared By']?.['j101'];
-    excelData['j102'] = data['Prepared By']?.['j102'];
+    // Prepared By (coverpage reads J99–J102; I99–I102 hold the sheet labels)
+    const pb = data['Prepared By'] || {};
+    excelData['j99'] = pb['j99'] ?? pb['i99'];
+    excelData['j100'] = pb['j100'] ?? pb['i100'];
+    excelData['j101'] = pb['j101'] ?? pb['i101'];
+    excelData['j102'] = pb['j102'] ?? pb['i102'];
 
     // Means of Finance
     excelData['i11'] = data['Means of Finance']['i11'];

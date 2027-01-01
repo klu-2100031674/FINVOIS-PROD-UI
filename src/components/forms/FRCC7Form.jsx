@@ -1,4 +1,6 @@
 import React, { useState, useCallback, useEffect } from 'react';
+import { buildItemSchedule, loanAmountsForItemSchedule } from '../../utils/dprSampleFill';
+import { capSectionTenure, capTenureYears } from '../../utils/tenureLimits';
 import {
   DocumentTextIcon,
   CurrencyRupeeIcon,
@@ -99,7 +101,8 @@ const FRCC7Form = ({
   const [formData, setFormData] = useState(() => {
     const merged = mergeReportPrefill(buildEmptyState(), initialData, { preferSaved: preferSavedValues });
     merged['Means of Finance'] = finishMeansOfFinance(merged['Means of Finance'], initialData, { i11: 'Yes', i12: 'Yes', i18: 'Yes' });
-    return merged;
+    // The CC7 workbook supports a term loan tenure of up to 7 years.
+    return capSectionTenure(merged, 'Term Loan Finance Details', 'i75');
   });
 
   const [currentStep, setCurrentStep] = useState(0);
@@ -184,6 +187,7 @@ const FRCC7Form = ({
         { id: 'i55', label: 'Debtors / Receivables',                                      type: 'number', min: 0,  required: true },
         { id: 'i56', label: 'Cash and Cash Equivalents',                                  type: 'number', min: 0,  required: true },
         { id: 'i57', label: 'Other Current Assets if any',                                type: 'number', min: 0,  required: true },
+        { id: 'i58', label: 'Income Tax Paid During the Year',                             type: 'number', min: 0,  required: true, note: 'For this audited year. Enter 0 if no tax was paid.' },
       ]
     },
     {
@@ -204,7 +208,7 @@ const FRCC7Form = ({
       icon: CreditCardIcon,
       fields: [
         { id: 'h74', label: 'Term Loan Rate of Interest (% per annum)',          type: 'number', min: 0, step: 0.01, required: true },
-        { id: 'i75', label: 'Term Loan Tenure (Years)',                           type: 'number', min: 0,             required: true },
+        { id: 'i75', label: 'Term Loan Tenure (Years)',                           type: 'number', min: 0, max: 7, required: true },
         { id: 'i76', label: 'Repayment Type',                                    type: 'select', options: ['Fixed EMI', 'Fixed Principal'], required: true },
         { id: 'i77', label: 'Moratorium Period, if any (Months)',                type: 'number', min: 0,             required: true },
         { id: 'h78', label: 'Processing Fees Rate (%)',                          type: 'number', min: 0, step: 0.01, required: true },
@@ -236,7 +240,7 @@ const FRCC7Form = ({
       setFormData(prev => {
         const merged = mergeReportPrefill(prev, initialData, { preferSaved: preferSavedValues });
         merged['Means of Finance'] = finishMeansOfFinance(merged['Means of Finance'], initialData, { i11: 'Yes', i12: 'Yes', i18: 'Yes' });
-        return merged;
+        return capSectionTenure(merged, 'Term Loan Finance Details', 'i75');
       });
     }
   }, [initialData]);
@@ -252,7 +256,7 @@ const FRCC7Form = ({
       ...prev,
       [sectionTitle]: {
         ...prev[sectionTitle],
-        [fieldId]: value
+        [fieldId]: sectionTitle === 'Term Loan Finance Details' && fieldId === 'i75' ? capTenureYears(value) : value
       }
     }));
   }, []);
@@ -330,6 +334,9 @@ const FRCC7Form = ({
   }, []);
 
   const fillTestData = useCallback(() => {
+    const freshAssets = buildItemSchedule(newAssetMapping, { amountStart: 1001, loanPercent: 75 });
+    const grossAssets = buildItemSchedule(grossAssetMapping, { amountStart: 3001 });
+    setLoanAmounts(loanAmountsForItemSchedule(freshAssets.schedule, 75));
     setFormData({
       'General Information': {
         i3: 'Elite Manufacturing Corp', i4: 'Company', i5: 'Robert Wilson',
@@ -351,14 +358,12 @@ const FRCC7Form = ({
         i37: 1500000, i38: 800000, i39: 1200000, i40: 600000,
         i41: 4000000, i42: 150000, i43: 2250000, i44: 1500000,
         i45: 9500000, i47: 22000000, i48: 38000000, i49: 6000000,
-        i50: 8000000, i54: 20000000, i55: 5000000, i56: 2000000, i57: 500000
+        i50: 8000000, i54: 20000000, i55: 5000000, i56: 2000000, i57: 500000, i58: 1500000
       },
-      'New Asset Schedule': Object.fromEntries(
-        Object.keys(newAssetMapping).map(k => [k, { items: [], total: 0, loanPct: 0 }])
-      ),
-      'Gross Assets Opening Balance': Object.fromEntries(
-        Object.keys(grossAssetMapping).map(k => [k, { items: [], total: 0 }])
-      ),
+      'New Asset Schedule': freshAssets.schedule,
+      ...freshAssets.mirrors,
+      'Gross Assets Opening Balance': grossAssets.schedule,
+      ...grossAssets.mirrors,
       'Term Loan Finance Details': {
         h74: 9.5, i75: 5, i76: 'Fixed Principal',
         i77: 3, h78: 1.0, i79: 'Monthly ', i80: '2027-04'

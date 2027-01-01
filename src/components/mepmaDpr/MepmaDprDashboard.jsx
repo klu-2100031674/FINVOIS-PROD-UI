@@ -35,6 +35,7 @@ import MepmaDprEmailOverlay from '@/components/mepmaDpr/MepmaDprEmailOverlay';
 import AdminDprStaffActions from '@/components/govtForms/AdminDprStaffActions';
 import DprLeadReportActions from '@/components/govtForms/DprLeadReportActions';
 import { staffHandlerName, workflowFromLead } from '@/utils/dprWorkflowStatus';
+import { formatRequestAge, requestAgeRowClass } from '@/utils/adminRequestAge';
 import {
   fetchMepmaDprLeads,
   updateMepmaDprServiceAvailed,
@@ -48,6 +49,7 @@ import {
   MEPMA_DPR_SCHEMES,
 } from '@/constants/mepmaDprSchemes';
 import { reportTemplatesForLoanType } from '@/utils/partnerLeadLoanTypes';
+import useActiveTemplates from '@/hooks/useActiveTemplates';
 
 ChartJS.register(
   CategoryScale,
@@ -72,6 +74,7 @@ const TEMPLATES_LIST = [
   { id: 'frcc7', name: 'FRCC 7' },
   { id: 'TERM_LOAN_SERVICE_WITHOUT_STOCK', name: 'Term Loan (Service w/o Stock)' },
   { id: 'TERM_LOAN_MANUFACTURING_SERVICE_WITH_STOCK', name: 'Term Loan (With Stock)' },
+  { id: 'STOCK_FORM', name: 'Stock Form' },
   { id: 'TERM_LOAN_CC', name: 'Term Loan CC' },
   { id: 'TERM_LOAN_EV_VEHICLE', name: 'EV Vehicle' },
   { id: 'TERM_LOAN_OTHER_THAN_EV_VEHICLE', name: 'Other Vehicle' },
@@ -82,9 +85,10 @@ const TEMPLATES_LIST = [
   { id: 'GOLD_LOAN', name: 'Gold Loan' },
 ];
 
-function GenerateReportCell({ leadId, departmentRequestId, navigate, loanType }) {
-  const templates = reportTemplatesForLoanType(TEMPLATES_LIST, loanType);
-  const [selected, setSelected] = useState(templates[0]?.id || 'frcc1');
+function GenerateReportCell({ leadId, departmentRequestId, navigate, loanType, isTemplateActive }) {
+  const templates = reportTemplatesForLoanType(TEMPLATES_LIST, loanType).filter((t) => isTemplateActive(t.id));
+  const [choice, setSelected] = useState('');
+  const selected = templates.some((t) => t.id === choice) ? choice : templates[0]?.id || '';
   return (
     <div className="flex items-center gap-1.5">
       <select
@@ -100,6 +104,7 @@ function GenerateReportCell({ leadId, departmentRequestId, navigate, loanType })
       </select>
       <button
         type="button"
+        disabled={!selected}
         onClick={(e) => {
           e.stopPropagation();
           const params = new URLSearchParams({ templateId: selected, mepmaLeadId: leadId });
@@ -219,7 +224,7 @@ function ServiceAvailedToggle({ checked, disabled, onChange }) {
   );
 }
 
-function ApplicantDetailPanel({ submission }) {
+function ApplicantDetailPanel({ submission, showContactFirst = false }) {
   const docs = Array.isArray(submission?.documents) ? submission.documents : [];
   const hasDescription = Boolean(submission?.description);
   const hasEnterprise = Boolean(submission?.enterpriseType);
@@ -228,6 +233,16 @@ function ApplicantDetailPanel({ submission }) {
   );
   return (
     <div className="px-4 py-3 bg-gray-50 border-t text-sm text-gray-600 space-y-3">
+      {showContactFirst && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <p>
+            <span className="font-medium text-gray-700">Gender:</span> {submission.gender || '—'}
+          </p>
+          <p>
+            <span className="font-medium text-gray-700">Mobile Number:</span> {submission.mobileNumber || '—'}
+          </p>
+        </div>
+      )}
       {hasEnterprise && (
         <p>
           <span className="font-medium text-gray-700">Type of Organisation:</span>{' '}
@@ -298,11 +313,14 @@ const MepmaDprDashboard = ({
   showEmailConfig = false,
   showDelete = false,
   showGenerateReport = false,
+  showRequestAge = false,
 }) => {
+  const [ageNow] = useState(() => Date.now());
   const showServiceAvailed = false;
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
   const navigate = useNavigate();
+  const isTemplateActive = useActiveTemplates();
   const initialFilters = useMemo(() => getInitialFilters(showServiceAvailed), [showServiceAvailed]);
 
   const [loading, setLoading] = useState(true);
@@ -624,7 +642,7 @@ const MepmaDprDashboard = ({
     ? 'No submissions match the selected filters.'
     : 'No submissions yet.';
 
-  const tableColSpan = (showDelete ? 11 : 9) + (showGenerateReport ? 1 : 0);
+  const tableColSpan = (showDelete ? 11 : 9) + (showGenerateReport ? 1 : 0) + (showRequestAge ? 1 : 0);
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-[1400px] mx-auto">
@@ -975,6 +993,7 @@ const MepmaDprDashboard = ({
                       </th>
                     )}
                     <th className="px-3 py-3">Date</th>
+                    {showRequestAge && <th className="px-3 py-3">Time</th>}
                     <th className="px-3 py-3">Name of Applicant</th>
                     <th className="px-3 py-3">Gender</th>
                     <th className="px-3 py-3">Mobile Number</th>
@@ -991,7 +1010,7 @@ const MepmaDprDashboard = ({
                     const expanded = expandedId === s._id;
                     return (
                       <Fragment key={s._id}>
-                        <tr className="hover:bg-gray-50/50">
+                        <tr className={`${showRequestAge ? requestAgeRowClass(s.createdAt, ageNow) : ''} hover:bg-gray-50/50`}>
                           <td className="px-3 py-3">
                             <button
                               type="button"
@@ -1026,6 +1045,11 @@ const MepmaDprDashboard = ({
                               })
                               : '—'}
                           </td>
+                          {showRequestAge && (
+                            <td className="px-3 py-3 text-gray-600 whitespace-nowrap">
+                              {formatRequestAge(s.createdAt, ageNow)}
+                            </td>
+                          )}
                           <td className="px-3 py-3 font-medium text-gray-900">
                             {s.applicantName}
                           </td>
@@ -1059,7 +1083,7 @@ const MepmaDprDashboard = ({
                                 leadId={s._id}
                                 departmentRequestId={s.departmentRequestId}
                                 loanType={s.loanType}
-                                navigate={navigate}
+                                navigate={navigate} isTemplateActive={isTemplateActive}
                               />
                             </td>
                           )}
@@ -1081,7 +1105,7 @@ const MepmaDprDashboard = ({
                         {expanded && (
                           <tr>
                             <td colSpan={tableColSpan} className="p-0">
-                              <ApplicantDetailPanel submission={s} />
+                              <ApplicantDetailPanel submission={s} showContactFirst={showRequestAge} />
                             </td>
                           </tr>
                         )}
@@ -1097,7 +1121,7 @@ const MepmaDprDashboard = ({
             {submissions.map((s) => {
               const expanded = expandedId === s._id;
               return (
-                <div key={s._id} className="bg-white border rounded-xl overflow-hidden shadow-sm">
+                <div key={s._id} className={`${showRequestAge ? requestAgeRowClass(s.createdAt, ageNow) : 'bg-white'} border rounded-xl overflow-hidden shadow-sm`}>
                   <div className="flex items-start gap-2 p-4">
                     {showDelete && (
                       <input
@@ -1132,6 +1156,9 @@ const MepmaDprDashboard = ({
                         </span>
                         <h3 className="font-semibold text-gray-900 truncate">{s.applicantName}</h3>
                       </div>
+                      {showRequestAge && (
+                        <p className="text-xs text-gray-500 mb-1">Time: {formatRequestAge(s.createdAt, ageNow)}</p>
+                      )}
                       <p className="text-sm text-gray-500">{s.mobileNumber}</p>
                       <p className="text-xs text-gray-400 mt-1">
                         {s.natureOfBusiness}
@@ -1145,13 +1172,25 @@ const MepmaDprDashboard = ({
                   {expanded && (
                     <div className="border-t">
                       <div className="px-4 py-3 space-y-2 text-sm text-gray-600">
+                      {showRequestAge && (
+                        <>
+                          <p>
+                            <span className="font-medium text-gray-700">Gender:</span> {s.gender || '—'}
+                          </p>
+                          <p>
+                            <span className="font-medium text-gray-700">Mobile Number:</span> {s.mobileNumber || '—'}
+                          </p>
+                        </>
+                      )}
                       <p>
                         <span className="font-medium text-orange-700">Loan Type:</span>{' '}
                         <span className="font-semibold text-gray-900">{s.loanType}</span>
                       </p>
-                      <p>
-                        <span className="font-medium text-gray-700">Gender:</span> {s.gender}
-                      </p>
+                      {!showRequestAge && (
+                        <p>
+                          <span className="font-medium text-gray-700">Gender:</span> {s.gender}
+                        </p>
+                      )}
                       <p>
                         <span className="font-medium text-gray-700">Scheme:</span>{' '}
                         {displayScheme(s.schemeAppliedUnder)}

@@ -29,6 +29,16 @@ export function editableDraftForm(initialData) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return initialData;
   }
+  // `_wizardStep` is only written by Save draft's editable snapshot, so its top-level
+  // sections are the latest values. A rawFormData next to it is a stale copy left by an
+  // older draft (saved as the full submit payload) and must not replace those values.
+  if (initialData._wizardStep !== undefined) {
+    const latest = { ...initialData };
+    delete latest.rawFormData;
+    delete latest.excelData;
+    delete latest['Loan Percentage Cells'];
+    return latest;
+  }
   const merged = { ...initialData, ...raw };
   ASSET_META_KEYS.forEach((key) => {
     if (hasSubstance(initialData[key]) && !hasSubstance(raw[key])) {
