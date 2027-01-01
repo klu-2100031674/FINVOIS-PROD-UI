@@ -1,13 +1,35 @@
-import { useEffect, useState } from 'react';
-import { X, Mail, Phone, User, Send, ArrowLeft, Users } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { X, Mail, Phone, User, Send, ArrowLeft, Users, Lock } from 'lucide-react';
 import apiClient from '@/api/apiClient';
 
 /**
  * "View partners" popup for a FIN Connect service: lists every active partner
- * linked to the service (GET /services/:id/partners) with full name, email and
- * mobile. "Request" on a partner opens a short enquiry form that is sent to
- * that partner only (submit-form with `partnerId`).
+ * linked to the service (GET /services/:id/partners). "Request" on a partner
+ * opens a short enquiry form that is sent to that partner only (submit-form with
+ * `partnerId`). A partner's email and mobile stay hidden until a request to that
+ * partner has been sent; the choice is remembered in this browser.
+ *
+ * This only hides the details on screen: the partners API still returns them.
  */
+const REQUESTED_KEY = 'finvois_requested_partner_ids';
+
+const loadRequestedIds = () => {
+  try {
+    const ids = JSON.parse(localStorage.getItem(REQUESTED_KEY));
+    return Array.isArray(ids) ? ids : [];
+  } catch {
+    return [];
+  }
+};
+
+const saveRequestedIds = (ids) => {
+  try {
+    localStorage.setItem(REQUESTED_KEY, JSON.stringify(ids));
+  } catch {
+    /* storage unavailable: details stay visible until the popup is closed */
+  }
+};
+
 const EMPTY_REQUEST = { name: '', email: '', phone: '', requirement: '' };
 
 const ServicePartnersModal = ({ serviceId, serviceName, onClose }) => {
@@ -19,7 +41,9 @@ const ServicePartnersModal = ({ serviceId, serviceName, onClose }) => {
   const [request, setRequest] = useState(EMPTY_REQUEST);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState(null);
-  const [sentTo, setSentTo] = useState(null);
+  const [sentTo, setSentTo] = useState(null); // id of the partner just requested
+  const [requestedIds, setRequestedIds] = useState(loadRequestedIds);
+  const sentCardRef = useRef(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -38,6 +62,11 @@ const ServicePartnersModal = ({ serviceId, serviceName, onClose }) => {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
+
+  // Bring the partner whose details were just revealed into view.
+  useEffect(() => {
+    if (sentTo) sentCardRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [sentTo]);
 
   const openRequest = (partner) => {
     setRequestFor(partner);
@@ -66,7 +95,10 @@ const ServicePartnersModal = ({ serviceId, serviceName, onClose }) => {
         requirement: request.requirement.trim(),
         partnerId: requestFor.id,
       });
-      setSentTo(requestFor.name);
+      const nextIds = [...new Set([...requestedIds, requestFor.id])];
+      setRequestedIds(nextIds);
+      saveRequestedIds(nextIds);
+      setSentTo(requestFor.id);
       setRequestFor(null);
       setRequest(EMPTY_REQUEST);
     } catch (err) {
@@ -140,41 +172,56 @@ const ServicePartnersModal = ({ serviceId, serviceName, onClose }) => {
     );
   } else {
     body = (
-      <>
-        {sentTo && (
-          <div className="mb-4 p-3 rounded-md bg-green-50 text-green-700 text-sm">
-            Your request was sent to {sentTo}. They will contact you soon.
-          </div>
-        )}
-        <ul className="space-y-3">
-          {partners.map((p) => (
-            <li key={p.id} className="border rounded-xl p-4 flex flex-col sm:flex-row sm:items-center gap-3">
-              <div className="flex-1 min-w-0 space-y-1">
-                <p className="font-semibold text-gray-900 flex items-center gap-2">
-                  <User className="h-4 w-4 text-[#7e22ce] shrink-0" />
-                  <span className="truncate">{p.name}</span>
-                </p>
-                <a href={`mailto:${p.email}`} className="text-sm text-gray-600 hover:text-[#7e22ce] flex items-center gap-2 break-all">
-                  <Mail className="h-4 w-4 shrink-0" />{p.email}
-                </a>
-                {p.phone ? (
-                  <a href={`tel:${p.phone}`} className="text-sm text-gray-600 hover:text-[#7e22ce] flex items-center gap-2">
-                    <Phone className="h-4 w-4 shrink-0" />{p.phone}
-                  </a>
-                ) : (
-                  <p className="text-sm text-gray-400 flex items-center gap-2"><Phone className="h-4 w-4 shrink-0" />Not provided</p>
-                )}
+      <ul className="space-y-3">
+        {partners.map((p) => {
+          const revealed = requestedIds.includes(p.id);
+          return (
+            <li key={p.id} ref={p.id === sentTo ? sentCardRef : null} className="border rounded-xl p-4">
+              {p.id === sentTo && (
+                <div role="status" className="mb-3 p-3 rounded-md bg-green-50 text-green-700 text-sm">
+                  Your request was sent to {p.name}. You can now see their contact details.
+                </div>
+              )}
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                <div className="flex-1 min-w-0 space-y-1">
+                  <p className="font-semibold text-gray-900 flex items-center gap-2">
+                    <User className="h-4 w-4 text-[#7e22ce] shrink-0" />
+                    <span className="truncate">{p.name}</span>
+                  </p>
+                  {revealed ? (
+                    <>
+                      <a href={`mailto:${p.email}`} className="text-sm text-gray-600 hover:text-[#7e22ce] flex items-center gap-2 break-all">
+                        <Mail className="h-4 w-4 shrink-0" />{p.email}
+                      </a>
+                      {p.phone ? (
+                        <a href={`tel:${p.phone}`} className="text-sm text-gray-600 hover:text-[#7e22ce] flex items-center gap-2">
+                          <Phone className="h-4 w-4 shrink-0" />{p.phone}
+                        </a>
+                      ) : (
+                        <p className="text-sm text-gray-400 flex items-center gap-2"><Phone className="h-4 w-4 shrink-0" />Not provided</p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="text-sm text-gray-500 flex items-center gap-2">
+                      <Lock className="h-4 w-4 shrink-0" />Send a request to see email and mobile
+                    </p>
+                  )}
+                </div>
+                <button
+                  onClick={() => openRequest(p)}
+                  className={`shrink-0 px-4 py-2 text-sm font-medium rounded-lg flex items-center justify-center gap-2 ${
+                    revealed
+                      ? 'border border-[#7e22ce] text-[#7e22ce] hover:bg-purple-50'
+                      : 'bg-[#7e22ce] text-white hover:bg-[#6b21a8]'
+                  }`}
+                >
+                  <Send className="h-4 w-4" /> {revealed ? 'Request Again' : 'Request'}
+                </button>
               </div>
-              <button
-                onClick={() => openRequest(p)}
-                className="shrink-0 px-4 py-2 bg-[#7e22ce] text-white text-sm font-medium rounded-lg hover:bg-[#6b21a8] flex items-center justify-center gap-2"
-              >
-                <Send className="h-4 w-4" /> Request
-              </button>
             </li>
-          ))}
-        </ul>
-      </>
+          );
+        })}
+      </ul>
     );
   }
 
